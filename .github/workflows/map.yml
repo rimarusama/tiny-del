@@ -14,6 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: mkdir -p data && python3 tools/fetch_osm.py
+        continue-on-error: true
       - run: bash tools/probe.sh > data/probe.txt 2>&1 || true
       - name: Commit
         run: |
