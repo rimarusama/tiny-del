@@ -20,10 +20,10 @@ jobs:
           # Geofabrik's India file crawls from GitHub runners, so take the three states from openstreetmap.fr
           get() { curl -sSfL --retry 2 --max-time 1500 -o "$1" "$2" -w "$2: %{size_download} bytes at %{speed_download} B/s\n"; }
           F=https://download.openstreetmap.fr/extracts/asia/india
-          get delhi.pbf $F/delhi-latest.osm.pbf
-          get haryana.pbf $F/haryana-latest.osm.pbf
-          get up.pbf $F/uttar_pradesh-latest.osm.pbf
-          osmium merge delhi.pbf haryana.pbf up.pbf -o states.pbf
+          curl -sSfL $F/ -o index.html
+          pick() { grep -o "href=\"[^\"]*$1[^\"]*-latest\.osm\.pbf\"" index.html | head -1 | cut -d'"' -f2; }
+          for n in delhi haryana uttar; do echo "$n -> $(pick $n)"; get $n.pbf "$F/$(pick $n)"; done
+          osmium merge delhi.pbf haryana.pbf uttar.pbf -o states.pbf
           osmium extract -b 76.88,28.30,77.56,28.82 -s smart states.pbf -o ncr.pbf
           osmium tags-filter ncr.pbf \
             w/railway=subway,light_rail,monorail,platform w/construction=subway,light_rail r/route=subway,light_rail,monorail \
