@@ -1,0 +1,5 @@
+{
+  "rewrites": [
+    { "source": "/", "has": [{ "type": "host", "value": "safar-delhi.vercel.app" }], "destination": "/metro/index.html" }
+  ]
+}

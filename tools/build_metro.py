@@ -1,4 +1,4 @@
-"""Build data/metro.json for the Tiny Metro page from data/raw/metro_osm.json.gz (OpenStreetMap) and data/raw/dmrc_tt.json (timetable).
+"""Build data/metro.json for the Safar (Delhi Metro) page from data/raw/metro_osm.json.gz (OpenStreetMap) and data/raw/dmrc_tt.json (timetable).
 
 Coordinates are metres from ORIGIN (Rajiv Chowk): x east, y north.
 Train paths are the timetable's shapes, resampled and snapped onto the OpenStreetMap track of the same line,

@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Tiny DEL · live Delhi airport</title>
-<meta name="description" content="A tiny 3D Delhi airport with real planes from live flight data. Watch flights land, taxi to their gates and park.">
-<meta property="og:title" content="Tiny DEL">
+<title>Udaan · live Delhi airport in 3D</title>
+<meta name="description" content="Udaan: Delhi airport in 3D with real planes from live flight data. Watch flights land, taxi to their gates and park.">
+<meta property="og:title" content="Udaan">
 <meta property="og:description" content="A tiny 3D Delhi airport. The planes are real and the flight data is live.">
 <meta name="theme-color" content="#1c1a2e">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -51,7 +51,7 @@ button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 <div id="tags"></div>
 
 <header id="hud" class="card">
-  <h1>Tiny <span>DEL</span></h1>
+  <h1><span>Udaan</span></h1>
   <p>Indira Gandhi International, New Delhi</p>
   <div id="status"><i></i><span id="statusText">Loading the airport…</span></div>
 </header>
@@ -80,7 +80,7 @@ button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
     <button class="chip" id="listBtn" type="button" aria-expanded="false" aria-controls="list">Planes <b id="count">0</b></button>
   </div>
 </nav>
-<div id="credit"><a href="/metro/">Tiny Metro</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · flights <a href="https://adsb.fi">adsb.fi</a>, <a href="https://adsb.lol">adsb.lol</a> · weather <a href="https://open-meteo.com">Open-Meteo</a></div>
+<div id="credit"><a href="https://safar-delhi.vercel.app">Safar: Delhi Metro</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · flights <a href="https://adsb.fi">adsb.fi</a>, <a href="https://adsb.lol">adsb.lol</a> · weather <a href="https://open-meteo.com">Open-Meteo</a></div>
 
 <style>
 #sheet{position:fixed;left:12px;bottom:calc(84px + var(--safe-b));width:min(380px,calc(100vw - 24px));padding:14px 16px 12px;transform:translateY(12px);opacity:0;pointer-events:none;transition:.2s}
@@ -149,7 +149,7 @@ button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 #bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
 </style>
 <div id="toast" class="card" role="status"></div>
-<div id="loader"><div><b>Tiny <span>DEL</span></b><p id="loadText">Loading the airport…</p><div id="bar"><i></i></div></div></div>
+<div id="loader"><div><b><span>Udaan</span></b><p id="loadText">Loading the airport…</p><div id="bar"><i></i></div></div></div>
 
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}

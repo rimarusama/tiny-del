@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Tiny Metro · Delhi Metro in 3D</title>
-<meta name="description" content="A tiny 3D Delhi Metro. Trains run on the DMRC timetable across viaducts and tunnels. Ride a train or tap a station for the next departures.">
-<meta property="og:title" content="Tiny Metro">
+<title>Safar · Delhi Metro in 3D</title>
+<meta name="description" content="Safar: the Delhi Metro in 3D. Trains run on the DMRC timetable across viaducts and tunnels. Ride a train or tap a station for the next departures.">
+<meta property="og:title" content="Safar">
 <meta property="og:description" content="The whole Delhi Metro in 3D, with trains running to the timetable.">
 <meta name="theme-color" content="#1c1a2e">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -52,7 +52,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-of
 <div id="tags"></div>
 
 <header id="hud" class="card">
-  <h1>Tiny <span>Metro</span></h1>
+  <h1><span>Safar</span></h1>
   <p>Delhi Metro, running to the timetable</p>
   <div id="status"><i></i><span id="statusText">Loading the network…</span></div>
 </header>
@@ -82,7 +82,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-of
     <button class="chip" id="findBtn" type="button" aria-expanded="false" aria-controls="panel"><span class="lg">Stations</span><span class="sm">Find</span></button>
   </div>
 </nav>
-<div id="credit"><a href="/">Tiny DEL</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · timetable <a href="https://otd.delhi.gov.in">Delhi Open Transit Data</a></div>
+<div id="credit"><a href="https://udaan-delhi.vercel.app">Udaan: Delhi airport</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · timetable <a href="https://otd.delhi.gov.in">Delhi Open Transit Data</a></div>
 
 <style>
 #sheet{position:fixed;left:12px;bottom:calc(84px + var(--safe-b));width:min(390px,calc(100vw - 24px));max-height:calc(100vh - 200px);overflow-y:auto;padding:14px 16px 12px;transform:translateY(12px);opacity:0;pointer-events:none;transition:.2s}
@@ -150,7 +150,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-of
 #bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
 </style>
 <div id="toast" class="card" role="status"></div>
-<div id="loader"><div><b>Tiny <span>Metro</span></b><p id="loadText">Loading the network…</p><div id="bar"><i></i></div></div></div>
+<div id="loader"><div><b><span>Safar</span></b><p id="loadText">Loading the network…</p><div id="bar"><i></i></div></div></div>
 
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
