@@ -3,12 +3,12 @@
 usage: fetch_metro_osm.py filtered.osm.pbf [more.osm.pbf ...]
 The pbfs come from Geofabrik's India extract, cut to the NCR box and tag-filtered by .github/workflows/metro.yml.
 Output mimics Overpass `out geom` JSON so tools/build_metro.py reads one format.
-Buildings are kept only within BUILDING_R metres of a metro station.
+Buildings are kept only within BUILDING_R metres of a metro track or station.
 """
 import gzip, json, math, sys
 import osmium
 
-BUILDING_R = 200
+BUILDING_R = 320
 KEEP_TAGS = {"railway", "station", "subway", "public_transport", "name", "name:en", "colour", "ref", "route", "bridge", "tunnel",
              "layer", "level", "building", "building:levels", "height", "highway", "natural", "water", "waterway", "leisure",
              "landuse", "aeroway", "service", "type", "construction", "location", "network", "operator"}
@@ -65,8 +65,15 @@ def main():
     st = [n for n in h.nodes if n["tags"].get("station") in ("subway", "light_rail", "monorail") or n["tags"].get("subway") == "yes"]
     cell = 0.004
     grid = {}
-    for n in st:
-        grid.setdefault((int(n["lat"] / cell), int(n["lon"] / cell)), []).append(n)
+    anchors = [(n["lat"], n["lon"]) for n in st]
+    for w in h.ways:  # points every ~60 m along every metro track
+        if w["tags"].get("railway") in ("subway", "light_rail", "monorail"):
+            g = w["geometry"]
+            for a, b in zip(g, g[1:]):
+                k = max(1, int(math.hypot((b["lat"] - a["lat"]) * 110574, (b["lon"] - a["lon"]) * 97700) // 60))
+                anchors += [(a["lat"] + (b["lat"] - a["lat"]) * i / k, a["lon"] + (b["lon"] - a["lon"]) * i / k) for i in range(k)]
+    for lat, lon in anchors:
+        grid.setdefault((int(lat / cell), int(lon / cell)), []).append({"lat": lat, "lon": lon})
     ky, kx = 110574.0, 111320.0 * math.cos(math.radians(28.6))
 
     def near_station(g):
