@@ -29,6 +29,9 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-of
 .st{position:absolute;left:0;top:0;font-size:11.5px;font-weight:700;color:#2b2838;text-shadow:0 0 4px #fff,0 0 2px #fff,0 0 1px #fff;white-space:nowrap;pointer-events:auto;cursor:pointer;padding:2px 4px;will-change:transform}
 .st.big{font-size:13px}
 .st.sel{background:var(--ink);color:#fff;text-shadow:none;border-radius:6px}
+.tr{position:absolute;left:0;top:0;pointer-events:auto;white-space:nowrap;font-size:11.5px;font-weight:700;font-variant-numeric:tabular-nums;padding:3px 8px 3px 6px;border-radius:999px;background:rgba(255,253,249,.92);border:1px solid var(--line);box-shadow:0 2px 8px rgba(0,0,0,.14);display:flex;gap:5px;align-items:center;will-change:transform;cursor:pointer}
+.tr .dot{width:8px;height:8px;border-radius:50%}
+.tr.sel{background:var(--ink);color:#fff;border-color:var(--ink);z-index:2}
 
 #hud{position:fixed;left:12px;top:calc(12px + var(--safe-t));padding:12px 14px 11px;max-width:min(330px,calc(100vw - 24px))}
 #hud h1{margin:0;font-size:24px;line-height:1.05;font-weight:700;letter-spacing:-.01em}
@@ -67,15 +70,16 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-of
 .sm{display:none}
 #credit{position:fixed;right:8px;bottom:calc(4px + var(--safe-b));font-size:10.5px;color:#3d3a48;background:rgba(255,253,249,.72);padding:1px 6px;border-radius:6px}
 #credit a{color:inherit}
-@media (max-width:640px){#views{width:100%;justify-content:space-between;gap:2px;padding:5px}.chip{padding:0 8px;font-size:13px}.lg{display:none}.sm{display:inline}#dock{bottom:calc(22px + var(--safe-b))}#credit{left:8px;right:auto}}
+@media (max-width:640px){#views{width:100%;justify-content:space-between;gap:1px;padding:5px}.chip{padding:0 7px;font-size:13px}.lg{display:none}.sm{display:inline}#dock{bottom:calc(22px + var(--safe-b))}#credit{left:8px;right:auto}}
 </style>
 <nav id="dock" aria-label="Views">
   <div id="views" class="card">
-    <button class="chip hero" id="ride" type="button">Ride a train</button>
+    <button class="chip hero" id="ride" type="button"><span class="lg">Ride a train</span><span class="sm">Ride</span></button>
     <button class="chip" data-view="all" type="button"><span class="lg">Whole network</span><span class="sm">All</span></button>
     <button class="chip" data-view="cp" type="button"><span class="lg">Rajiv Chowk</span><span class="sm">CP</span></button>
     <button class="chip" data-view="kg" type="button"><span class="lg">Kashmere Gate</span><span class="sm">KG</span></button>
-    <button class="chip" id="findBtn" type="button" aria-expanded="false" aria-controls="panel">Find</button>
+    <button class="chip" id="trainsBtn" type="button" aria-expanded="false" aria-controls="panel">Trains</button>
+    <button class="chip" id="findBtn" type="button" aria-expanded="false" aria-controls="panel"><span class="lg">Stations</span><span class="sm">Find</span></button>
   </div>
 </nav>
 <div id="credit"><a href="/">Tiny DEL</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · timetable <a href="https://otd.delhi.gov.in">Delhi Open Transit Data</a></div>
@@ -96,10 +100,11 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-of
 #body .big{font-size:17px;font-weight:600;margin:2px 0 6px}
 #body .note{color:var(--sub);font-size:13px;margin:6px 0 0}
 #sheet .act{display:flex;gap:8px;margin-top:10px}
-#act{flex:1;height:44px;border-radius:12px;background:var(--ink);color:#fff;font-weight:600}
-#act.on{background:var(--acc)}
+#act,#act2{flex:1;height:44px;border-radius:12px;background:var(--ink);color:#fff;font-weight:600}
+#act2{background:transparent;color:var(--ink);border:1px solid var(--line)}
+#act.on,#act2.on{background:var(--acc);color:#fff;border-color:var(--acc)}
 #act:empty{display:none}
-@media (max-width:640px){#sheet{bottom:calc(92px + var(--safe-b));max-height:50vh}#sheet.riding .row,#sheet.riding .note{display:none}}
+@media (max-width:640px){#sheet{bottom:calc(92px + var(--safe-b));max-height:50vh}#sheet.riding .row,#sheet.riding .note,#sheet.compact #body .row:nth-child(n+4),#sheet.compact .note{display:none}}
 </style>
 <section id="sheet" class="card" aria-live="polite" aria-label="Details">
   <header>
@@ -107,7 +112,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-of
     <button class="x" id="close" type="button" aria-label="Close">×</button>
   </header>
   <div id="body"></div>
-  <div class="act"><button id="act" type="button"></button></div>
+  <div class="act"><button id="act" type="button"></button><button id="act2" type="button" hidden></button></div>
 </section>
 
 <style>
@@ -119,7 +124,10 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-of
 #results h3{font-size:12px;color:var(--sub);font-weight:600;margin:10px 8px 4px}
 #results button{display:flex;gap:10px;align-items:center;width:100%;text-align:left;padding:9px 8px;border-radius:10px;min-height:44px}
 #results button:hover{background:rgba(23,21,31,.06)}
-#results b{font-size:14.5px;flex:1}
+#results b{font-size:14.5px;flex:1;font-variant-numeric:tabular-nums}
+#results b small{display:block;font-weight:500;color:var(--sub);font-size:12.5px}
+#results button.on{background:rgba(255,106,43,.12)}
+#results em{max-width:48%;text-align:right;white-space:normal!important}
 #results em{font-style:normal;font-size:12.5px;color:var(--sub);white-space:nowrap}
 #results p{color:var(--sub);margin:12px 8px}
 @media (max-width:640px){#panel{top:auto;height:64vh}}

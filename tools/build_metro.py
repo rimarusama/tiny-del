@@ -46,6 +46,23 @@ def flat(pts, nd=0):
     return out
 
 
+def obb(ring):  # the box along a building's longest wall that encloses it
+    i = max(range(len(ring)), key=lambda k: math.dist(ring[k], ring[k - 1]))
+    (ax, ay), (bx, by) = ring[i - 1], ring[i]
+    L = math.dist((ax, ay), (bx, by)) or 1
+    ux, uy = (bx - ax) / L, (by - ay) / L
+    us = [p[0] * ux + p[1] * uy for p in ring]; vs = [p[1] * ux - p[0] * uy for p in ring]
+    return [(u * ux - v * uy, u * uy + v * ux) for u, v in ((min(us), min(vs)), (max(us), min(vs)), (max(us), max(vs)), (min(us), max(vs)))]
+
+
+def delta(pts):  # first point, then steps: short numbers for the page to download
+    out, px, py = [], 0, 0
+    for x, y in pts:
+        x, y = int(round(x)), int(round(y))
+        out += [x - px, y - py]; px, py = x, y
+    return out
+
+
 def area(r):
     return abs(sum(r[i][0] * r[i - 1][1] - r[i - 1][0] * r[i][1] for i in range(len(r)))) / 2
 
@@ -203,7 +220,7 @@ def main():
         keep.append(len(out_p) - 1)
         frm, _, to = r["name"].partition(" to ")
         routes.append({"id": r["id"], "line": r["line"], "from": frm.strip(), "to": re.sub(r"\s*\(.*?\)", "", to).strip() or frm,
-                       "st": [[st_ids[s[0]], s[1], s[2], s[3]] for s in r["pattern"]], "starts": r["starts"],
+                       "st": [[st_ids[s[0]], s[1], s[2], s[3]] for s in r["pattern"]], "starts": r["starts"], "ids": r["ids"],
                        "p": flat([out_p[i] for i in keep], 1), "d": [round(dist[i], 1) for i in keep], "h": [round(h[i], 1) for i in keep]})
 
     # stations: the timetable's stops where their trains stop, plus newer OpenStreetMap stations the timetable lacks
@@ -265,7 +282,9 @@ def main():
             except (ValueError, IndexError):
                 lv = re.match(r"\d+", t.get("building:levels", ""))
                 h = int(lv.group()) * 3.3 + 1 if lv else 7 + zlib.crc32(str(w["id"]).encode()) % 9
-            buildings.append([round(min(h, 150), 1)] + flat(simplify(ring + [ring[0]], 0.6)[:-1]))
+            box = obb(ring) if len(ring) > 4 else None
+            shape = box if box and a < 2500 and a > 0.75 * area(box) else simplify(ring + [ring[0]], 1.0)[:-1]
+            buildings.append([int(round(min(h, 150)))] + delta(shape))
         elif closed and (t.get("natural") == "water" or t.get("water")):
             ring = pts[:-1]
             if area(ring) > 4000:

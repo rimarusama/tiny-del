@@ -41,9 +41,11 @@ def main():
             o = out[rid] = {"id": rid, "line": line.split("/")[0].title(), "name": rest.strip(), "pattern": pat, "starts": [],
                             "shape": [[round(a, 6), round(b, 6), round(c, 1)] for _, a, b, c in sh]}
         assert o["pattern"] == pat, f"route {rid} has more than one stop pattern"
-        o["starts"].append(t0)
-    for o in out.values():
-        o["starts"] = sorted(set(o["starts"]))
+        o["starts"].append((t0, int(tid)))
+    for o in out.values():  # one trip per start time; the trip_id becomes the train's number on the page
+        first = dict(sorted(o["starts"], reverse=True))
+        o["starts"] = sorted(first)
+        o["ids"] = [first[t] for t in o["starts"]]
     json.dump({"source": "Delhi Open Transit Data, DMRC static GTFS (Aug 2023)", "stops": stops, "routes": list(out.values())},
               open("data/raw/dmrc_tt.json", "w"), separators=(",", ":"))
     print(len(stops), "stops", len(out), "routes", sum(len(o["starts"]) for o in out.values()), "trips")
