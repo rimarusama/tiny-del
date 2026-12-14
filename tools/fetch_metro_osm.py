@@ -1,55 +1,81 @@
-"""Download Delhi Metro map data from Overpass into data/raw/metro_osm.json.gz (input for tools/build_metro.py)."""
-import gzip, json, sys, time, urllib.parse, urllib.request
+"""Cut Delhi Metro map data out of an OpenStreetMap extract into data/raw/metro_osm.json.gz.
 
-BBOX = "28.30,76.88,28.82,77.56"  # S,W,N,E: Bahadurgarh to Greater Noida, Ballabhgarh to Samaypur Badli
-QUERY = f"""[out:json][timeout:600][maxsize:1073741824][bbox:{BBOX}];
-(
-  way["railway"~"^(subway|light_rail|monorail)$"];
-  way["railway"="construction"]["construction"~"^(subway|light_rail)$"];
-  relation["route"~"^(subway|light_rail|monorail)$"];
-  node["railway"~"^(station|halt)$"]["station"~"^(subway|light_rail|monorail)$"];
-  node["public_transport"="station"]["subway"="yes"];
-)->.metro;
-.metro out geom qt;
-node.metro["railway"~"^(station|halt)$"]->.st;
-(
-  way["building"](around.st:200);
-  way["railway"="platform"](around.st:250);
-  way["highway"~"^(motorway|trunk|primary|motorway_link|trunk_link)$"];
-  way["natural"="water"]; relation["natural"="water"]; way["waterway"~"^(river|canal)$"];
-  way["leisure"~"^(park|golf_course)$"]; way["natural"="wood"]; way["landuse"="forest"]; relation["landuse"="forest"]; relation["leisure"="park"];
-  way["aeroway"~"^(runway|aerodrome)$"];
-  way["railway"="rail"]["service"!~"."];
-);
-out geom qt;"""
+usage: fetch_metro_osm.py filtered.osm.pbf
+The pbf comes from Geofabrik's India extract, cut to the NCR box and tag-filtered by .github/workflows/metro.yml.
+Output mimics Overpass `out geom` JSON so tools/build_metro.py reads one format.
+Buildings are kept only within BUILDING_R metres of a metro station.
+"""
+import gzip, json, math, sys
+import osmium
 
-MIRRORS = [
-    "https://overpass-api.de/api/interpreter",
-    "https://overpass.private.coffee/api/interpreter",
-    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
-    "https://overpass.kumi.systems/api/interpreter",
-]
+BUILDING_R = 200
+KEEP_TAGS = {"railway", "station", "subway", "public_transport", "name", "name:en", "colour", "ref", "route", "bridge", "tunnel",
+             "layer", "level", "building", "building:levels", "height", "highway", "natural", "water", "waterway", "leisure",
+             "landuse", "aeroway", "service", "type", "construction", "location", "network", "operator"}
+
+
+def tags_of(o):
+    return {t.k: t.v for t in o.tags if t.k in KEEP_TAGS}
+
+
+class H(osmium.SimpleHandler):
+    def __init__(self):
+        super().__init__()
+        self.nodes, self.ways, self.rels, self.geom = [], [], [], {}
+
+    def node(self, n):
+        t = tags_of(n)
+        if t.get("railway") in ("station", "halt") or t.get("public_transport") == "station":
+            self.nodes.append({"type": "node", "id": n.id, "lat": n.location.lat, "lon": n.location.lon, "tags": t})
+
+    def way(self, w):
+        try:
+            g = [{"lat": nd.location.lat, "lon": nd.location.lon} for nd in w.nodes]
+        except osmium.InvalidLocationError:
+            return
+        self.geom[w.id] = g
+        t = tags_of(w)
+        if t:
+            self.ways.append({"type": "way", "id": w.id, "tags": t, "geometry": g})
+
+    def relation(self, r):
+        t = tags_of(r)
+        mem = [{"type": {"n": "node", "w": "way", "r": "relation"}[m.type], "ref": m.ref, "role": m.role} for m in r.members]
+        self.rels.append({"type": "relation", "id": r.id, "tags": t, "members": mem})
 
 
 def main():
-    body = urllib.parse.urlencode({"data": QUERY}).encode()
-    for attempt in range(3):
-        for url in MIRRORS:
-            try:
-                req = urllib.request.Request(url, body, {"User-Agent": "tiny-del/1.0 (github.com/rimarusama/tiny-del)"})
-                raw = urllib.request.urlopen(req, timeout=900).read()
-                data = json.loads(raw)
-                n = len(data.get("elements", []))
-                if n < 1000:
-                    raise ValueError(f"only {n} elements: {data.get('remark', '')}")
-                with gzip.open("data/raw/metro_osm.json.gz", "wt") as f:
-                    json.dump(data, f, separators=(",", ":"))
-                print(f"ok {url}: {n} elements, {len(raw) // 1024} KB")
-                return
-            except Exception as e:
-                print(f"fail {url} try {attempt}: {e}", file=sys.stderr)
-                time.sleep(15)
-    sys.exit("all Overpass mirrors failed")
+    h = H()
+    h.apply_file(sys.argv[1], locations=True)
+    for r in h.rels:  # multipolygon members need their geometry, route members only their ids
+        if r["tags"].get("type") == "multipolygon":
+            for m in r["members"]:
+                if m["type"] == "way" and m["ref"] in h.geom:
+                    m["geometry"] = h.geom[m["ref"]]
+
+    st = [n for n in h.nodes if n["tags"].get("station") in ("subway", "light_rail", "monorail") or n["tags"].get("subway") == "yes"]
+    cell = 0.004
+    grid = {}
+    for n in st:
+        grid.setdefault((int(n["lat"] / cell), int(n["lon"] / cell)), []).append(n)
+    ky, kx = 110574.0, 111320.0 * math.cos(math.radians(28.6))
+
+    def near_station(g):
+        lat = sum(p["lat"] for p in g) / len(g); lon = sum(p["lon"] for p in g) / len(g)
+        i, j = int(lat / cell), int(lon / cell)
+        for di in (-1, 0, 1):
+            for dj in (-1, 0, 1):
+                for n in grid.get((i + di, j + dj), ()):
+                    if math.hypot((lat - n["lat"]) * ky, (lon - n["lon"]) * kx) < BUILDING_R:
+                        return True
+        return False
+
+    ways = [w for w in h.ways if "building" not in w["tags"] or w["tags"].get("railway") or near_station(w["geometry"])]
+    out = {"elements": h.nodes + ways + h.rels}
+    with gzip.open("data/raw/metro_osm.json.gz", "wt") as f:
+        json.dump(out, f, separators=(",", ":"))
+    print(f"stations {len(st)}, nodes {len(h.nodes)}, ways {len(ways)} of {len(h.ways)}, relations {len(h.rels)}")
+    assert len(st) > 150, "too few metro stations: extract or filter is wrong"
 
 
 if __name__ == "__main__":

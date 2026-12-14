@@ -13,7 +13,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: mkdir -p data/raw && python3 tools/fetch_metro_osm.py
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool && pip install -q osmium
+      - name: Download and cut OpenStreetMap
+        run: |
+          curl -sSfL -o india.pbf https://download.geofabrik.de/asia/india-latest.osm.pbf
+          osmium extract -b 76.88,28.30,77.56,28.82 -s smart india.pbf -o ncr.pbf
+          osmium tags-filter ncr.pbf \
+            w/railway=subway,light_rail,monorail,platform w/construction=subway,light_rail r/route=subway,light_rail,monorail \
+            n/railway=station,halt n/public_transport=station w/building \
+            w/highway=motorway,trunk,primary,motorway_link,trunk_link \
+            w/natural=water,wood r/natural=water w/waterway=river,canal w/leisure=park,golf_course r/leisure=park \
+            w/landuse=forest r/landuse=forest w/aeroway=runway,aerodrome w/railway=rail \
+            -o filtered.pbf
+          ls -la *.pbf
+      - run: mkdir -p data/raw && python3 tools/fetch_metro_osm.py filtered.pbf
       - run: if [ -f tools/build_metro.py ]; then python3 tools/build_metro.py; fi
       - name: Commit
         run: |
