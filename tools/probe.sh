@@ -1,18 +1,18 @@
 #!/bin/bash
-# Temporary: check which flight APIs answer browsers (CORS) and what they return.
+# Temporary: check which flight endpoints answer browsers (CORS) and what they return.
 O="Origin: https://rimarusama.github.io"
+F="https://opendata.adsb.fi/api/v2/lat/28.5562/lon/77.1000/dist/25"
+E=$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$F")
 for u in \
-  "https://api.adsb.lol/v2/point/28.5562/77.1000/25" \
-  "https://api.airplanes.live/v2/point/28.5562/77.1000/25" \
-  "https://opendata.adsb.fi/api/v2/lat/28.5562/lon/77.1000/dist/25" \
-  "https://opensky-network.org/api/states/all?lamin=28.3&lomin=76.8&lamax=28.8&lomax=77.4"; do
+  "https://adsb.lol/re-api/?circle=28.5562,77.1000,40" \
+  "https://globe.adsb.fi/re-api/?circle=28.5562,77.1000,40" \
+  "https://api.adsb.lol/v2/lat/28.5562/lon/77.1000/dist/25" \
+  "https://api.codetabs.com/v1/proxy/?quest=$F" \
+  "https://api.allorigins.win/raw?url=$E" \
+  "https://corsproxy.io/?url=$E" \
+  "https://api.cors.lol/?url=$F" \
+  "https://api.open-meteo.com/v1/forecast?latitude=28.56&longitude=77.1&current=pressure_msl,visibility,cloud_cover,is_day" ; do
   echo "=== GET $u"
-  curl -s -m 30 -D - -o /tmp/b -H "$O" "$u" | grep -i -E "^HTTP|access-control|content-type|ratelimit|retry"
-  head -c 2500 /tmp/b; echo
+  curl -s -m 30 -D - -o /tmp/b -H "$O" -H "Referer: https://rimarusama.github.io/tiny-del/" "$u" | grep -i -E "^HTTP|access-control-allow-origin|content-type"
+  head -c 400 /tmp/b; echo
 done
-R="https://api.adsb.lol/api/0/routeset"
-echo "=== OPTIONS $R"
-curl -s -m 30 -D - -o /dev/null -X OPTIONS -H "$O" -H "Access-Control-Request-Method: POST" -H "Access-Control-Request-Headers: content-type" "$R" | grep -i -E "^HTTP|access-control"
-echo "=== POST $R"
-curl -s -m 30 -D - -o /tmp/b -H "$O" -H "Content-Type: application/json" -d '{"planes":[{"callsign":"IGO2134","lat":28.55,"lng":77.1},{"callsign":"AIC101","lat":28.55,"lng":77.1}]}' "$R" | grep -i -E "^HTTP|access-control"
-head -c 1500 /tmp/b; echo
