@@ -43,7 +43,13 @@ button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 #wx{position:fixed;right:12px;top:calc(12px + var(--safe-t));padding:8px 12px;font-size:13px;font-weight:600;text-align:right}
 #wx small{display:block;font-weight:500;color:var(--sub);font-size:12px}
 #wx:empty{display:none}
-@media (max-width:640px){#hud{padding:10px 12px 9px}#hud h1{font-size:21px}#hud p{display:none}#wx{left:12px;right:auto;top:calc(92px + var(--safe-t));text-align:left;padding:6px 10px;font-size:12px}#wx small{display:inline;font-size:12px}#wx small::before{content:' · '}#wx small+small{display:none}}
+#ops{font-size:12.5px;color:var(--sub);margin-top:4px;white-space:pre-line}
+#ops:empty{display:none}
+#tools{display:flex;gap:6px;margin-top:8px}
+#tools button{height:34px;padding:0 12px;border-radius:9px;border:1px solid var(--line);font-size:13px;font-weight:600}
+#tools button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.twy{position:absolute;left:0;top:0;pointer-events:none;font:700 11px/1 "Instrument Sans",system-ui,sans-serif;color:#ffd21a;background:#151515;padding:3px 5px;border-radius:3px;border:1px solid #ffd21a;white-space:nowrap}
+@media (max-width:640px){#hud{padding:10px 12px 9px}#hud h1{font-size:21px}#hud p,#tools{display:none}#ops{font-size:12px}#wx{left:12px;right:auto;top:calc(126px + var(--safe-t));text-align:left;padding:6px 10px;font-size:12px}#wx small{display:inline;font-size:12px}#wx small::before{content:' · '}#wx small+small{display:none}}
 </style>
 </head>
 <body>
@@ -54,6 +60,8 @@ button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
   <h1><span>Udaan</span></h1>
   <p>Indira Gandhi International, New Delhi</p>
   <div id="status"><i></i><span id="statusText">Loading the airport…</span></div>
+  <div id="ops"></div>
+  <div id="tools"><button id="labelsBtn" type="button" aria-pressed="true">Labels</button><button id="turnBtn" type="button" aria-pressed="false">Turn</button></div>
 </header>
 <div id="wx" class="card" aria-live="polite"></div>
 
@@ -154,6 +162,6 @@ button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
 </script>
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=5"></script>
 </body>
 </html>

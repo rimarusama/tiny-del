@@ -152,7 +152,7 @@ def main():
 
     out = {"origin": ORIGIN, "aerodrome": [flat(simplify(r, 2), 0) for r in aerodrome],
            "areas": {}, "aprons": [], "runways": [], "taxiways": [], "roads": {}, "rail": [], "drains": [],
-           "buildings": [], "bridges": [], "stands": [], "labels": [], "socks": []}
+           "buildings": [], "bridges": [], "stands": [], "labels": [], "socks": [], "taxirefs": []}
 
     seen_b, seen_l = set(), set()
 
@@ -181,6 +181,15 @@ def main():
             pts = [P(q["lat"], q["lon"]) for q in g]
             if near(pts):
                 out["taxiways"].append({"w": num(t.get("width")) or (12 if aw == "taxilane" else 23), "p": flat(simplify(pts, 0.4), 1)})
+                ref = (t.get("ref") or "").strip()
+                if ref and len(ref) <= 4:  # one sign per taxiway, halfway along it
+                    L = [0.0]
+                    for a, b in zip(pts, pts[1:]):
+                        L.append(L[-1] + math.dist(a, b))
+                    k = next(i for i, d in enumerate(L) if d >= L[-1] / 2)
+                    x, y = pts[k]
+                    if L[-1] > 60 and not any(r[2] == ref and math.dist((r[0], r[1]), (x, y)) < 350 for r in out["taxirefs"]):
+                        out["taxirefs"].append([round(x), round(y), ref])
         elif aw == "parking_position" and e["type"] == "way" and len(g) > 1:
             a, b = P(g[0]["lat"], g[0]["lon"]), P(g[-1]["lat"], g[-1]["lon"])
             out["stands"].append([round(a[0], 1), round(a[1], 1), t.get("ref", ""), round(b[0], 1), round(b[1], 1)])
