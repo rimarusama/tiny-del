@@ -645,47 +645,149 @@ const QUAD = new Set('A388 B744 B748 A343 A346 IL76 C17 A400'.split(' '));
 const PROP = new Set('AT72 AT75 AT76 AT43 AT45 AT46 DH8A DH8B DH8C DH8D C130 C30J D228 SF34 B350 C208 PC12 DHC6'.split(' '));
 
 const models = new Map();
+const VARIANT = { B742: 'hump', B744: 'hump', B748: 'hump', B74S: 'hump', A388: 'tall' };
+const planeMat = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 40, specular: '#34373c' });
+const cabinMat = new THREE.MeshLambertMaterial({ color: '#1e232b' }); // cabin windows, lit from inside after dark
+glows.push([cabinMat, '#ffd29a', 1.2], [planeMat, '#4a5263', 0.4]); // and the paint stays readable under floodlights
+const AF = [[0, 0], [0.03, 0.45], [0.12, 0.85], [0.3, 1], [0.6, 0.78], [0.85, 0.36], [1, 0.05], [1, -0.03], [0.8, -0.16], [0.5, -0.3], [0.25, -0.36], [0.08, -0.28], [0.02, -0.14]]; // airfoil, leading edge first, upper then lower
+
+// a tapered, swept lifting surface: span along x on side sd, chord along +z from the leading edge, thickness th of the chord
+function surface(sd, span, c0, c1, sweep, th, dih = 0) {
+  const n = AF.length, pos = [], idx = [];
+  for (const [x, c, z0] of [[0, c0, 0], [span, c1, sweep]]) for (const [u, v] of AF) pos.push(sd * x, x * dih + v * th * c * 0.7, z0 + u * c);
+  for (let k = 0; k < n; k++) { const a = k, b = (k + 1) % n, c = n + k, d = n + b; if (sd > 0) idx.push(a, b, c, b, d, c); else idx.push(a, c, b, b, c, d); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  const cap = [], tip = pos.slice(n * 3); // tip cap, wound both ways so it shows from either side
+  for (let k = 1; k < n - 1; k++) for (const j of [0, k, k + 1, 0, k + 1, k]) cap.push(tip[j * 3], tip[j * 3 + 1], tip[j * 3 + 2]);
+  const cg = new THREE.BufferGeometry(); cg.setAttribute('position', new THREE.Float32BufferAttribute(cap, 3)); cg.computeVertexNormals();
+  return mergeGeometries([g.toNonIndexed(), cg]);
+}
+
+// the fuselage's cross-section along its length: [centre height, half width, half height] at t, from the nose (0) to the tail (1)
+const bodyProfile = (r, ry, tn, tt) => t => {
+  if (t < tn) { const u = t / tn, k = Math.sqrt(1 - (1 - u) ** 2.4); return [-0.3 * ry * (1 - u) ** 1.4, r * k, ry * k]; }
+  if (t <= tt) return [0, r, ry];
+  const u = (t - tt) / (1 - tt), top = ry * (1 - 0.12 * u), bot = -ry + 1.88 * ry * u ** 1.3, h = (top - bot) / 2; // the belly sweeps up into the tail cone
+  return [(top + bot) / 2, r * h / ry, h];
+};
+// a patch of that surface over t in ts and angles in as (radians, from the side up), pushed out by grow; colour(t, sin) paints each quad
+function bodyPatch(prof, L, ts, as, grow, colour) {
+  const pos = [], idx = [], quads = [], n = as.length, wrap = as.length > 0 && Math.abs(as[n - 1] - as[0] - Math.PI * 2) < 1e-6;
+  const m = wrap ? n - 1 : n; // a full ring shares its first and last column
+  for (const t of ts) { const [yc, rx, rr] = prof(t); for (let j = 0; j < m; j++) pos.push((rx + grow) * Math.cos(as[j]), yc + (rr + grow) * Math.sin(as[j]), -L / 2 + t * L); }
+  for (let i = 0; i < ts.length - 1; i++) for (let j = 0; j < n - 1; j++) {
+    const a = i * m + j, b = i * m + (j + 1) % m;
+    idx.push(a, b, a + m, b, b + m, a + m); quads.push((ts[i] + ts[i + 1]) / 2, Math.sin((as[j] + as[j + 1]) / 2));
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  const out = g.toNonIndexed(), col = new Float32Array(idx.length * 3);
+  for (let q = 0; q < quads.length / 2; q++) { tmpC.set(colour(quads[2 * q], quads[2 * q + 1])); for (let v = 0; v < 6; v++) col.set([tmpC.r, tmpC.g, tmpC.b], (q * 6 + v) * 3); }
+  out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return out;
+}
+const span = (a, b, n) => Array.from({ length: n + 1 }, (_, i) => a + (b - a) * i / n);
+const lathe = (pts, sr, sl) => new THREE.LatheGeometry(pts.map(([a, b]) => new THREE.Vector2(a * sr, b * sl)), 16).rotateX(Math.PI / 2); // turned round the z axis
+
 function planeModel(type, ac) {
-  const kind = QUAD.has(type) ? 'quad' : WIDE.has(type) ? 'wide' : PROP.has(type) ? 'prop' : 'narrow';
-  const key = kind + ac;
+  const kind = QUAD.has(type) ? 'quad' : WIDE.has(type) ? 'wide' : PROP.has(type) ? 'prop' : 'narrow', variant = VARIANT[type] || '';
+  const key = kind + variant + ac;
   if (models.has(key)) return models.get(key);
   const lv = AIRLINES[ac] || ['', '#8a93a0', '#c9ccd1'];
-  const white = '#f6f7f9', grey = '#c7cbd0', dark = '#2a2e35';
+  const white = '#f6f7f9', grey = '#c7cbd0', dark = '#2a2e35', glass = '#18202b', belly = lv[3] || '#dde1e6';
   const wide = kind === 'wide' || kind === 'quad', prop = kind === 'prop';
-  const L = wide ? 64 : prop ? 27 : 37.6, r = wide ? 2.9 : prop ? 1.35 : 2, s = (wide ? 61 : prop ? 27 : 35.8) / 2;
-  const P = [];
-  const cyl = (rt, rb, len, a0 = 0, al = Math.PI * 2) => new THREE.CylinderGeometry(rt, rb, len, 18, 1, true, a0, al).rotateX(Math.PI / 2);
-  P.push(paint(cyl(r, r, 0.62 * L, Math.PI / 2, Math.PI).translate(0, 0, -0.05 * L), white));
-  P.push(paint(cyl(r, r, 0.62 * L, -Math.PI / 2, Math.PI).translate(0, 0, -0.05 * L), lv[3] || white));
-  P.push(paint(new THREE.SphereGeometry(r, 18, 12).scale(1, 1, 0.15 * L / r).translate(0, 0, -0.36 * L), white));
-  P.push(paint(new THREE.SphereGeometry(r * 1.015, 12, 4, Math.PI * 1.5 - 0.75, 1.5, 0.62, 0.42).scale(1, 1, 0.15 * L / r).translate(0, 0, -0.36 * L), dark));
-  const tail = cyl(0.16 * r, r, 0.24 * L).translate(0, 0, 0.38 * L), tp = tail.attributes.position;
-  for (let k = 0; k < tp.count; k++) tp.setY(k, tp.getY(k) + (tp.getZ(k) - 0.26 * L) / (0.24 * L) * 0.62 * r);
-  P.push(paint(tail, white));
-  // wings
-  const wy = prop ? 0.88 * r : -0.45 * r, cr = (prop ? 0.11 : 0.2) * L, ct = cr * (prop ? 0.6 : 0.28), sw = prop ? 0.04 * s : 0.5 * s, wz = prop ? -0.08 * L : -0.13 * L;
+  const L = wide ? 64 : prop ? 27 : 37.6, r = wide ? 2.9 : prop ? 1.35 : 2, ry = r * (variant === 'tall' ? 1.25 : 1.04), s = (wide ? 61 : prop ? 27 : 35.8) / 2;
+  const tn = wide ? 0.1 : prop ? 0.085 : 0.11, tt = wide ? 0.72 : 0.7;
+  const P = [], G = [], W = [], add = (g, c) => P.push(paint(g, c));
+
+  // body with a painted belly, then the windscreen and cockpit side windows laid just over it
+  const prof = bodyProfile(r, ry, tn, tt), ts = [];
+  for (let i = 0; i <= 14; i++) ts.push(tn * (i / 14) ** 1.6);
+  ts.push((tn + tt) / 2); // the straight middle needs no more rings
+  for (let i = 0; i <= 12; i++) ts.push(tt + (1 - tt) * i / 12);
+  const around = span(-Math.PI / 2, Math.PI * 1.5, 24), bellyLine = Math.asin(-0.42); // seams sit at the belly line, so it is crisp
+  const ring = [...new Set([...around, bellyLine, Math.PI - bellyLine].map(a => +a.toFixed(6)))].sort((a, b) => a - b);
+  P.push(bodyPatch(prof, L, ts, ring, 0, (t, sa) => sa < -0.42 ? belly : white));
+  if (variant !== 'hump') for (const sd of [1, -1]) for (const [t0, t1, a0, a1] of [[0.56, 0.8, 1.05, 1.42], [0.66, 0.9, 0.22, 0.98]]) { // front pane, side window
+    const as = span(a0, a1, 6).map(a => sd > 0 ? a : Math.PI - a);
+    P.push(bodyPatch(prof, L, span(t0 * tn, t1 * tn, 4), sd > 0 ? as : as.reverse(), 0.03, () => glass));
+  }
+  if (variant === 'hump') add(new THREE.SphereGeometry(1, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2).scale(r * 0.66, r * 0.62, 0.17 * L).translate(0, r * 0.62, -0.3 * L), white);
+
+  // wings with flap-track fairings, a fairing where they meet the body, and winglets
+  const wy = prop ? 0.88 * r : -0.45 * r, cr = (prop ? 0.11 : 0.2) * L, ct = cr * (prop ? 0.6 : 0.28), sw = prop ? 0.04 * s : 0.5 * s, wz = prop ? -0.08 * L : -0.13 * L, dih = prop ? 0.01 : 0.085;
+  const wingAt = f => [wy + f * s * dih, wz + sw * f, cr + (ct - cr) * f]; // height, leading edge, chord at a fraction of the span
+  if (!prop) add(new THREE.SphereGeometry(1, 16, 10).scale(r * 0.92, r * 0.42, cr * 0.72).translate(0, -r * 0.62, wz + cr * 0.45), belly);
   for (const sd of [1, -1]) {
-    const g = prism([[0, wz], [sd * s, wz + sw], [sd * s, wz + sw + ct], [0, wz + cr]], -0.18, 0.18);
-    const p = g.attributes.position; for (let k = 0; k < p.count; k++) p.setY(k, p.getY(k) + wy + Math.abs(p.getX(k)) * (prop ? 0.01 : 0.085));
-    P.push(paint(g, grey));
-    if (kind === 'narrow') P.push(paint(prism([[0, 0], [2.2, 0.7], [2.2, 1.3], [0, ct * 0.9]], -0.08, 0.08).rotateZ(Math.PI / 2).translate(sd * s, wy + s * 0.085, wz + sw), lv[1]));
-    // engines
-    const xs = kind === 'quad' ? [0.28, 0.5] : prop ? [0.34] : [wide ? 0.31 : 0.33];
-    for (const f of xs) {
-      const ex = sd * f * s, lez = wz + sw * f, re = prop ? 0.55 : wide ? 1.55 : 1.0, le = prop ? 3.6 : wide ? 6.2 : 4.3;
-      const ey = prop ? wy + 0.2 : wy + s * f * 0.085 - re * 1.15;
-      P.push(paint(cyl(re * 0.8, re, le).translate(ex, ey, lez - (prop ? 0.8 : le * 0.35)), lv[2]));
-      if (prop) for (let b = 0; b < 2; b++) P.push(paint(new THREE.BoxGeometry(0.22, 3.6, 0.1).rotateZ(b * Math.PI / 2 + 0.4).translate(ex, ey, lez - 0.8 - le / 2 - 0.1), dark));
-      else P.push(paint(new THREE.CircleGeometry(re * 0.82, 14).rotateY(Math.PI).translate(ex, ey, lez - le * 0.35 - le / 2 - 0.02), dark));
+    add(surface(sd, s, cr, ct, sw, prop ? 0.14 : 0.12, dih).translate(0, wy, wz), grey);
+    if (!prop) for (const f of wide ? [0.2, 0.36, 0.52, 0.68] : [0.24, 0.44, 0.64]) {
+      const [y, z, c] = wingAt(f), k = wide ? 1.4 : 1;
+      add(new THREE.SphereGeometry(1, 6, 4).scale(0.22 * k, 0.32 * k, 1.5 * k).translate(sd * f * s, y - 0.22 * k, z + c * 0.92), grey);
+    }
+    if (kind !== 'quad' && !prop) { const h = wide ? 3 : 2.4; add(surface(sd, h, ct, ct * 0.35, ct * 0.55, 0.08).rotateZ(sd * (Math.PI / 2 - 0.3)).translate(sd * s, wy + s * dih, wz + sw), lv[1]); }
+
+    // engines on pylons: silver lip, painted cowl, fan and spinner, grey core and exhaust cone
+    for (const f of kind === 'quad' ? [0.28, 0.5] : prop ? [0.34] : [wide ? 0.31 : 0.33]) {
+      const [y, z] = wingAt(f), ex = sd * f * s;
+      if (prop) {
+        const ey = y - 0.35, ez = z - 1.6;
+        add(lathe([[0.05, 0], [0.35, 0.15], [0.5, 0.5], [0.56, 1.2], [0.5, 3.2], [0.3, 4], [0.08, 4.4]], 1, 1).translate(ex, ey, ez), lv[2]);
+        add(new THREE.ConeGeometry(0.3, 0.8, 12).rotateX(-Math.PI / 2).translate(ex, ey, ez - 0.35), grey);
+        for (let b = 0; b < 6; b++) add(new THREE.BoxGeometry(0.2, 1.7, 0.05).rotateY(0.55).translate(0, 1.0, 0).rotateZ(b * Math.PI / 3 + 0.3).translate(ex, ey, ez - 0.2), dark);
+        continue;
+      }
+      const re = wide ? 1.55 : 1.0, le = wide ? 6.2 : 4.3, ey = y - re * 1.12, ez = z - le * 0.55;
+      const part = (pts, c) => add(lathe(pts, re, le).translate(ex, ey, ez), c);
+      part([[0.8, 0.07], [0.83, 0.012], [0.9, 0], [0.96, 0.03]], '#d9dde2');
+      part([[0.96, 0.03], [1, 0.13], [0.99, 0.4], [0.9, 0.6], [0.8, 0.68]], lv[2]);
+      part([[0.76, 0.3], [0.8, 0.07]], '#5a5f67');
+      part([[0.8, 0.68], [0.66, 0.7], [0.6, 0.84], [0.47, 0.97]], '#a7adb4');
+      part([[0.42, 0.97], [0.22, 1.07], [0.01, 1.15]], '#53585f');
+      add(new THREE.CircleGeometry(re * 0.77, 20).rotateY(Math.PI).translate(ex, ey, ez + 0.3 * le), '#2b2f35');
+      add(new THREE.ConeGeometry(re * 0.24, re * 0.45, 14).rotateX(-Math.PI / 2).translate(ex, ey, ez + 0.3 * le - re * 0.22), '#cfd3d8');
+      const top = ey + re * 0.85, ph = y - top + 0.4;
+      add(new THREE.BoxGeometry(re * 0.2, ph, le * 0.85).translate(ex, top + ph / 2 - 0.2, ez + le * 0.6), '#d9dce0');
     }
   }
-  // tail fin and stabilisers
-  const hf = (wide ? 0.17 : prop ? 0.2 : 0.2) * L, fz = 0.31 * L, fc = 0.18 * L;
-  P.push(paint(prism([[0, fz], [hf, fz + hf * 0.75], [hf, fz + hf * 0.75 + fc * 0.42], [0, fz + fc]], -0.2, 0.2).rotateZ(Math.PI / 2).translate(0, 0.62 * r, 0), lv[1]));
-  const hs = (prop ? 0.13 : 0.17) * L, hz = prop ? fz + hf * 0.75 : 0.39 * L, hc = 0.1 * L, hy = prop ? 0.62 * r + hf : 0.35 * r;
-  for (const sd of [1, -1]) P.push(paint(prism([[0, hz], [sd * hs, hz + hs * 0.5], [sd * hs, hz + hs * 0.5 + hc * 0.4], [0, hz + hc]], hy - 0.12, hy + 0.12), prop ? lv[1] : grey));
-  const geo = mergeGeometries(P); geo.computeBoundingBox();
-  const m = { geo, L, lift: -geo.boundingBox.min.y + 0.4, mat: new THREE.MeshLambertMaterial({ vertexColors: true }), tip: [s, wy + s * (prop ? 0.01 : 0.085), wz + sw + ct * 0.5], fin: [0, 0.62 * r + hf, fz + hf * 0.75 + fc * 0.2] };
+
+  // fin and tailplane
+  const hf = (wide ? 0.17 : 0.2) * L, fz = 0.31 * L, fc = 0.18 * L;
+  add(surface(1, hf, fc, fc * 0.42, hf * 0.75, 0.1).rotateZ(Math.PI / 2).translate(0, 0.55 * ry, fz), lv[1]);
+  const hs = (prop ? 0.13 : 0.17) * L, hz = prop ? fz + hf * 0.75 : 0.39 * L, hc = 0.1 * L, hy = prop ? 0.55 * ry + hf : 0.35 * r;
+  for (const sd of [1, -1]) add(surface(sd, hs, hc, hc * 0.4, hs * 0.5, 0.09, prop ? 0 : 0.07).translate(0, hy, hz), prop ? lv[1] : grey);
+
+  // doors and cabin windows (the windows glow after dark)
+  const doors = wide ? [0.14, 0.32, 0.5, 0.68] : prop ? [0.18, 0.66] : [0.155, 0.655];
+  for (const sd of [1, -1]) {
+    for (const t of doors) add(new THREE.PlaneGeometry(0.85, 1.85).rotateY(sd * Math.PI / 2).translate(sd * (r * 0.997 + 0.03), ry * 0.06, -L / 2 + t * L), '#ccd1d7');
+    for (const sa of variant === 'tall' ? [0.04, 0.6] : [0.28]) for (let z = -L / 2 + (tn + 0.06) * L; z < -L / 2 + (tt - 0.01) * L; z += 0.53) {
+      if (doors.some(t => Math.abs(-L / 2 + t * L - z) < 0.9)) continue;
+      W.push(new THREE.PlaneGeometry(wide ? 0.32 : 0.27, wide ? 0.42 : 0.36).rotateY(sd * Math.PI / 2).translate(sd * (r * Math.sqrt(1 - sa * sa) + 0.025), ry * sa, z));
+    }
+  }
+
+  // landing gear (put away in flight): nose leg, and main legs under the wings; bogies on the big jets
+  const gy = -ry - (wide ? 2.1 : prop ? 0.95 : 1.55), tire = '#24272c', hub = '#b9bec5', strut = '#9da3ab';
+  const wheel = (x, y, z, wr, w) => { G.push(paint(new THREE.CylinderGeometry(wr, wr, w, 14).rotateZ(Math.PI / 2).translate(x, y, z), tire), paint(new THREE.CylinderGeometry(wr * 0.55, wr * 0.55, w + 0.04, 10).rotateZ(Math.PI / 2).translate(x, y, z), hub)); };
+  const leg = (x, y0, y1, z, w) => G.push(paint(new THREE.CylinderGeometry(w, w, y0 - y1, 8).translate(x, (y0 + y1) / 2, z), strut));
+  const nz = -L / 2 + (prop ? 0.1 : 0.13) * L, nwr = wide ? 0.6 : prop ? 0.3 : 0.38, nw = nwr * 0.65;
+  leg(0, -ry * 0.8, gy + nwr, nz, wide ? 0.16 : 0.1);
+  for (const sd of [1, -1]) wheel(sd * (nw / 2 + 0.08), gy + nwr, nz, nwr, nw);
+  const mz = wz + cr * 0.6, mwr = wide ? 0.66 : prop ? 0.42 : 0.57, mw = mwr * 0.65, gx = (prop ? 1.5 : 1.9) * r;
+  for (const sd of [1, -1]) {
+    const x = sd * gx, ax = gy + mwr, topY = prop ? -ry * 0.6 : wy + gx * dih;
+    if (prop) add(new THREE.SphereGeometry(1, 12, 8).scale(0.6, 0.55, 2.6).translate(sd * r * 0.92, -ry * 0.62, mz), belly);
+    leg(x, topY, ax, mz, wide ? 0.2 : 0.13);
+    if (wide) {
+      G.push(paint(new THREE.BoxGeometry(0.28, 0.28, 2.3).translate(x, ax, mz), strut));
+      for (const dz of [-0.85, 0.85]) for (const dx of [-1, 1]) wheel(x + dx * (mw / 2 + 0.1), ax, mz + dz, mwr, mw);
+      if (kind === 'quad') { leg(sd * 0.55 * r, -ry * 0.8, ax, mz + 2.6, 0.2); for (const dx of [-1, 1]) wheel(sd * 0.55 * r + dx * (mw / 2 + 0.1), ax, mz + 2.6, mwr, mw); }
+    } else for (const dx of [-1, 1]) wheel(x + dx * (mw / 2 + 0.07), ax, mz, mwr, mw);
+  }
+  const lights = [[0, gy + nwr * 2.6, nz - 0.2], ...[1, -1].map(sd => [sd * r * 1.25, wy + r * 1.25 * dih - 0.05, wz + 0.25])]; // landing and taxi lights
+
+  const geo = mergeGeometries(P);
+  const m = { geo, gear: mergeGeometries(G), cabin: mergeGeometries(W), lights, L, lift: -gy + 0.02,
+    tip: [s, wy + s * dih, wz + sw + ct * 0.5], fin: [0, 0.55 * ry + hf, fz + hf * 0.75 + fc * 0.21] };
   models.set(key, m);
   return m;
 }
@@ -694,8 +796,8 @@ function planeModel(type, ac) {
 const planes = new Map();
 const tagsEl = $('tags');
 let selected = null, following = false, lastData = 0, failures = 0, firstData = true;
-const beaconGeo = new THREE.SphereGeometry(0.6, 6, 4), beaconMat = new THREE.MeshBasicMaterial({ color: '#ff2d2d', fog: false });
-const navGeo = new THREE.SphereGeometry(0.45, 6, 4), bright = c => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(3), fog: false });
+const beaconGeo = new THREE.SphereGeometry(0.4, 6, 4), beaconMat = new THREE.MeshBasicMaterial({ color: '#ff2d2d', fog: false });
+const navGeo = new THREE.SphereGeometry(0.25, 6, 4), bright = c => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(3), fog: false });
 const navRed = bright('#ff2a2a'), navGreen = bright('#2aff5a'), navWhite = bright('#ffffff');
 const ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ff6a2b', transparent: true, opacity: 0.9, depthWrite: false }));
 ring.renderOrder = -10; ring.visible = false; scene.add(ring);
@@ -734,7 +836,10 @@ function makePlane(a, fix) {
   const code = (a.f || '').slice(0, 3).toUpperCase();
   const ac = /^[A-Z]{3}\d/.test(a.f || '') ? code : '';
   const m = planeModel(a.t, ac), len = (TYPES[a.t] || [0, a.c === 'A1' ? 10 : a.c === 'A2' ? 20 : 38])[1];
-  const mesh = new THREE.Mesh(m.geo, m.mat); mesh.castShadow = true;
+  const mesh = new THREE.Mesh(m.geo, planeMat); mesh.castShadow = true;
+  const gear = new THREE.Mesh(m.gear, planeMat); gear.castShadow = true;
+  for (const l of m.lights) { const s = new THREE.Mesh(navGeo, navWhite); s.position.set(...l); gear.add(s); }
+  mesh.add(gear, new THREE.Mesh(m.cabin, cabinMat));
   for (const [mat, x] of [[navRed, -1], [navGreen, 1]]) { const l = new THREE.Mesh(navGeo, mat); l.position.set(m.tip[0] * x, m.tip[1], m.tip[2]); mesh.add(l); } // wingtip lights
   const strobe = new THREE.Mesh(navGeo, navWhite); strobe.position.set(...m.fin); strobe.scale.setScalar(1.3); mesh.add(strobe);
   const beacon = new THREE.Mesh(beaconGeo, beaconMat); beacon.position.set(0, 2.2 * (m.L / 37.6), 0);
@@ -744,7 +849,7 @@ function makePlane(a, fix) {
   tag.addEventListener('click', e => { e.stopPropagation(); select(a.h); });
   tagsEl.appendChild(tag);
   const yaw = fix.ground && fix.gs < 1 && fix.hdg != null ? fix.hdg : fix.trk;
-  return { hex: a.h, body, mesh, beacon, tag, airline: ac, model: m, scale: len / m.L, x: fix.x, z: fix.z, agl: fix.agl, yaw, turn: 0, pitch: 0, lastAir: 0, tagText: '' };
+  return { hex: a.h, body, mesh, beacon, gear, strobe, tag, airline: ac, model: m, scale: len / m.L, x: fix.x, z: fix.z, agl: fix.agl, yaw, turn: 0, pitch: 0, lastAir: 0, tagText: '' };
 }
 function removePlane(h, p) {
   scene.remove(p.body); p.tag.remove(); planes.delete(h);
@@ -824,7 +929,9 @@ function animatePlanes(dt, camDist) {
     const boost = onGround ? clamp(camDist / 2600, 1, 2.2) : clamp(camDist / 1100, 1, 6);
     const sc = p.scale * boost;
     p.mesh.scale.setScalar(sc); p.beacon.scale.setScalar(sc * (1 + nightK)); p.beacon.position.y = 2.2 * p.model.L / 37.6 * sc; p.beacon.visible = blink;
-    p.mesh.children[2].visible = (T % 1100) > 1000; // white strobe
+    p.strobe.visible = (T % 1100) > 1000; // white strobe
+    p.gear.visible = onGround || !!p.sim || p.agl < 300 || (f.vr < -1 && p.agl < 1100); // wheels down near the ground and on approach
+    for (const l of p.gear.children) l.visible = !onGround || f.gs > 2; // landing and taxi lights on once it moves
     p.body.position.set(p.x, p.agl + p.model.lift * sc, p.z);
     p.body.rotation.set(p.pitch, -p.yaw, onGround ? 0 : clamp(-p.turn * 8, -0.45, 0.45));
   }
@@ -943,16 +1050,16 @@ const VIEWS = { all: [[0, 120], 7800, 0.86, 0], t3: [[-860, 140], 1500, 0.95, 0.
 let tween = null;
 function flyTo(t, dist, polar, az, ms) {
   const sph = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
-  tween = { t0: performance.now(), ms, from: { x: controls.target.x, z: controls.target.z, r: sph.radius, p: sph.phi, a: sph.theta },
+  tween = { t0: performance.now(), ms, from: { x: controls.target.x, y: controls.target.y, z: controls.target.z, r: sph.radius, p: sph.phi, a: sph.theta },
     to: { x: t[0], z: t[1], r: dist, p: polar ?? sph.phi, a: az == null ? sph.theta : sph.theta + angDiff(az, sph.theta) } };
 }
 function stepTween(T) {
   if (!tween) return;
   let u = clamp((T - tween.t0) / tween.ms, 0, 1); u = u < 0.5 ? 4 * u ** 3 : 1 - (-2 * u + 2) ** 3 / 2;
   const f = tween.from, t = tween.to, L = (a, b) => a + (b - a) * u;
-  let tx = L(f.x, t.x), tz = L(f.z, t.z);
-  if (following && selected && planes.has(selected)) { const p = planes.get(selected); tx = L(f.x, p.x); tz = L(f.z, p.z); }
-  controls.target.set(tx, 0, tz);
+  let tx = L(f.x, t.x), tz = L(f.z, t.z), ty = L(f.y, 0);
+  if (following && selected && planes.has(selected)) { const p = planes.get(selected); tx = L(f.x, p.x); tz = L(f.z, p.z); ty = L(f.y, p.body.position.y); }
+  controls.target.set(tx, ty, tz);
   camera.position.setFromSpherical(new THREE.Spherical(L(f.r, t.r), L(f.p, t.p), L(f.a, t.a))).add(controls.target);
   camera.lookAt(controls.target);
   if (u >= 1) tween = null;
@@ -1046,10 +1153,9 @@ function frame(T) {
   const camDist = camera.position.distanceTo(controls.target);
   animatePlanes(dt, camDist);
   if (following && selected && planes.has(selected) && !tween) {
-    const p = planes.get(selected), dx = p.x - controls.target.x, dz = p.z - controls.target.z;
-    controls.target.x += dx; controls.target.z += dz; camera.position.x += dx; camera.position.z += dz;
-  }
-  controls.target.x = clamp(controls.target.x, -9000, 9000); controls.target.z = clamp(controls.target.z, -9000, 9000);
+    const p = planes.get(selected), d = v3.set(p.x, p.body.position.y, p.z).sub(controls.target); // track the plane itself, height included
+    controls.target.add(d); camera.position.add(d);
+  } else { controls.target.x = clamp(controls.target.x, -9000, 9000); controls.target.z = clamp(controls.target.z, -9000, 9000); } // planes can be followed past the map's edge
   if (!tween) controls.update();
   camera.near = clamp(camDist * 0.02, 1, 50); camera.far = camDist * 12 + 40000; camera.updateProjectionMatrix();
   scene.fog.near = camDist * (0.9 + weather.vis / 20000); scene.fog.far = camDist * (2.2 + weather.vis / 4000) + 4000;
@@ -1085,7 +1191,7 @@ function frame(T) {
 
 /* ---------- start ---------- */
 async function loadMap() {
-  const r = await fetch('data/del.json?v=5');
+  const r = await fetch('data/del.json?v=6');
   if (!r.ok) throw new Error('map ' + r.status);
   const total = +r.headers.get('content-length') || 0, reader = r.body.getReader(), chunks = [];
   let got = 0;
