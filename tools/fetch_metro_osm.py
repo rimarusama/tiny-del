@@ -1,7 +1,7 @@
 """Cut Delhi Metro map data out of an OpenStreetMap extract into data/raw/metro_osm.json.gz.
 
-usage: fetch_metro_osm.py filtered.osm.pbf
-The pbf comes from Geofabrik's India extract, cut to the NCR box and tag-filtered by .github/workflows/metro.yml.
+usage: fetch_metro_osm.py filtered.osm.pbf [more.osm.pbf ...]
+The pbfs come from Geofabrik's India extract, cut to the NCR box and tag-filtered by .github/workflows/metro.yml.
 Output mimics Overpass `out geom` JSON so tools/build_metro.py reads one format.
 Buildings are kept only within BUILDING_R metres of a metro station.
 """
@@ -21,9 +21,12 @@ def tags_of(o):
 class H(osmium.SimpleHandler):
     def __init__(self):
         super().__init__()
-        self.nodes, self.ways, self.rels, self.geom = [], [], [], {}
+        self.nodes, self.ways, self.rels, self.geom, self.seen = [], [], [], {}, set()  # files overlap: keep each object once
 
     def node(self, n):
+        if ("n", n.id) in self.seen:
+            return
+        self.seen.add(("n", n.id))
         t = tags_of(n)
         if t.get("railway") in ("station", "halt") or t.get("public_transport") == "station":
             self.nodes.append({"type": "node", "id": n.id, "lat": n.location.lat, "lon": n.location.lon, "tags": t})
@@ -33,12 +36,17 @@ class H(osmium.SimpleHandler):
             g = [{"lat": nd.location.lat, "lon": nd.location.lon} for nd in w.nodes]
         except osmium.InvalidLocationError:
             return
+        if w.id in self.geom:
+            return
         self.geom[w.id] = g
         t = tags_of(w)
         if t:
             self.ways.append({"type": "way", "id": w.id, "tags": t, "geometry": g})
 
     def relation(self, r):
+        if ("r", r.id) in self.seen:
+            return
+        self.seen.add(("r", r.id))
         t = tags_of(r)
         mem = [{"type": {"n": "node", "w": "way", "r": "relation"}[m.type], "ref": m.ref, "role": m.role} for m in r.members]
         self.rels.append({"type": "relation", "id": r.id, "tags": t, "members": mem})
@@ -46,7 +54,8 @@ class H(osmium.SimpleHandler):
 
 def main():
     h = H()
-    h.apply_file(sys.argv[1], locations=True)
+    for f in sys.argv[1:]:
+        h.apply_file(f, locations=True)
     for r in h.rels:  # multipolygon members need their geometry, route members only their ids
         if r["tags"].get("type") == "multipolygon":
             for m in r["members"]:

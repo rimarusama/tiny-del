@@ -23,17 +23,19 @@ jobs:
           curl -sSfL $F/ -o index.html
           pick() { grep -o "href=\"[^\"]*$1[^\"]*-latest\.osm\.pbf\"" index.html | head -1 | cut -d'"' -f2; }
           for n in delhi haryana uttar; do echo "$n -> $(pick $n)"; get $n.pbf "$F/$(pick $n)"; done
-          osmium merge delhi.pbf haryana.pbf uttar.pbf -o states.pbf
-          osmium extract -b 76.88,28.30,77.56,28.82 -s smart states.pbf -o ncr.pbf
-          osmium tags-filter ncr.pbf \
-            w/railway=subway,light_rail,monorail,platform w/construction=subway,light_rail r/route=subway,light_rail,monorail \
-            n/railway=station,halt n/public_transport=station w/building \
-            w/highway=motorway,trunk,primary,motorway_link,trunk_link \
-            w/natural=water,wood r/natural=water w/waterway=river,canal w/leisure=park,golf_course r/leisure=park \
-            w/landuse=forest r/landuse=forest w/aeroway=runway,aerodrome w/railway=rail \
-            -o filtered.pbf
+          # the state files overlap, so cut and filter each one; the Python step drops duplicates
+          for n in delhi haryana uttar; do
+            osmium extract -b 76.88,28.30,77.56,28.82 -s smart $n.pbf -o ncr_$n.pbf
+            osmium tags-filter ncr_$n.pbf \
+              w/railway=subway,light_rail,monorail,platform w/construction=subway,light_rail r/route=subway,light_rail,monorail \
+              n/railway=station,halt n/public_transport=station w/building \
+              w/highway=motorway,trunk,primary,motorway_link,trunk_link \
+              w/natural=water,wood r/natural=water w/waterway=river,canal w/leisure=park,golf_course r/leisure=park \
+              w/landuse=forest r/landuse=forest w/aeroway=runway,aerodrome w/railway=rail \
+              -o filtered_$n.pbf
+          done
           ls -la *.pbf
-      - run: mkdir -p data/raw && python3 tools/fetch_metro_osm.py filtered.pbf
+      - run: mkdir -p data/raw && python3 tools/fetch_metro_osm.py filtered_*.pbf
       - run: if [ -f tools/build_metro.py ]; then python3 tools/build_metro.py; fi
       - name: Commit
         run: |
