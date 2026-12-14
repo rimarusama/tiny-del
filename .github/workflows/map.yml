@@ -1,0 +1,23 @@
+name: Refresh airport map
+on:
+  workflow_dispatch:
+  push:
+    paths: ["tools/**", ".github/workflows/map.yml"]
+  schedule:
+    - cron: "17 21 * * 0"  # Mondays 02:47 IST
+permissions:
+  contents: write
+concurrency: map
+jobs:
+  map:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: mkdir -p data && python3 tools/fetch_osm.py
+      - run: bash tools/probe.sh > data/probe.txt 2>&1 || true
+      - name: Commit
+        run: |
+          git config user.name "tiny-del bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add data
+          git diff --cached --quiet || (git commit -m "Refresh airport map data" && git pull --rebase && git push)
