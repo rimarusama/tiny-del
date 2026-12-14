@@ -1,0 +1,815 @@
+import * as THREE from 'three';
+import { MapControls } from 'three/addons/controls/MapControls.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { HorizontalTiltShiftShader } from 'three/addons/shaders/HorizontalTiltShiftShader.js';
+import { VerticalTiltShiftShader } from 'three/addons/shaders/VerticalTiltShiftShader.js';
+
+/* ---------- basics ---------- */
+const $ = id => document.getElementById(id);
+const Q = new URLSearchParams(location.search);
+const API = Q.get('api') || 'api/flights';
+const SAMPLE = Q.get('sample');            // test fixture in the api/flights format
+const FIXED_T = Q.get('t') ? new Date(Q.get('t')) : null; // preview another time of day
+const LAT = 28.5545, LON = 77.094;         // must match tools/build_map.py ORIGIN
+const KX = Math.cos(LAT * Math.PI / 180) * 111320, KY = 110574;
+const ELEV_FT = 777, FT = 0.3048, KT = 0.514444, D2R = Math.PI / 180;
+const xz = (lat, lon) => [(lon - LON) * KX, -(lat - LAT) * KY];
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+const now = () => (FIXED_T ? FIXED_T.getTime() + performance.now() : Date.now());
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = n => Math.round(n).toLocaleString('en-IN');
+let seed = 7;
+const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+
+/* ---------- renderer, camera, controls ---------- */
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+let pixelRatio = Math.min(devicePixelRatio, 2);
+renderer.setPixelRatio(pixelRatio);
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+$('app').appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(32, innerWidth / innerHeight, 5, 150000);
+const controls = new MapControls(camera, renderer.domElement);
+Object.assign(controls, { enableDamping: true, dampingFactor: 0.08, minDistance: 40, maxDistance: 32000, maxPolarAngle: 1.36, zoomToCursor: true });
+camera.position.set(0, 26000, 9000);
+controls.target.set(0, 0, 0);
+
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { samples: 4, type: THREE.HalfFloatType }));
+composer.addPass(new RenderPass(scene, camera));
+const tiltH = new ShaderPass(HorizontalTiltShiftShader), tiltV = new ShaderPass(VerticalTiltShiftShader);
+tiltH.uniforms.r.value = tiltV.uniforms.r.value = 0.5;
+composer.addPass(tiltH); composer.addPass(tiltV); composer.addPass(new OutputPass());
+let useComposer = true;
+function resize() {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight); composer.setPixelRatio(pixelRatio); composer.setSize(innerWidth, innerHeight);
+}
+addEventListener('resize', resize); resize();
+
+/* ---------- light, sky, fog ---------- */
+const hemi = new THREE.HemisphereLight(0xffffff, 0x8a8270, 1);
+const sun = new THREE.DirectionalLight(0xffffff, 2.5);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.bias = -0.0003;
+scene.add(hemi, sun, sun.target);
+scene.fog = new THREE.Fog(0xd5d8d6, 8000, 30000);
+scene.background = new THREE.Color(0xd5d8d6);
+const weather = { qnh: 1013.25, vis: 10000, wind: 0, windDir: 0, ok: false };
+let nightK = 0;
+
+function sunPosition(date) {
+  const n = date / 86400000 + 2440587.5 - 2451545.0;
+  const L = (280.46 + 0.9856474 * n) % 360, g = ((357.528 + 0.9856003 * n) % 360) * D2R;
+  const lam = (L + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * D2R, eps = (23.439 - 4e-7 * n) * D2R;
+  const ra = Math.atan2(Math.cos(eps) * Math.sin(lam), Math.cos(lam)), dec = Math.asin(Math.sin(eps) * Math.sin(lam));
+  const H = (((18.697374558 + 24.06570982441908 * n) % 24) * 15 + LON) * D2R - ra, la = LAT * D2R;
+  const el = Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(H));
+  const az = Math.atan2(-Math.sin(H), Math.tan(dec) * Math.cos(la) - Math.sin(la) * Math.cos(H));
+  return { el: el / D2R, az };
+}
+const C = (a) => new THREE.Color(a);
+const SKY_DAY = C('#cfd9de'), SKY_HAZE = C('#d9d2c2'), SKY_DUSK = C('#e9b48e'), SKY_NIGHT = C('#111833');
+const sunDir = new THREE.Vector3(0.4, 0.8, 0.3).normalize();
+function updateSky() {
+  const { el, az } = sunPosition(new Date(now()));
+  const day = smooth(-7, 7, el);
+  nightK = 1 - smooth(-5, 3, el);
+  const haze = 1 - clamp(weather.vis / 10000, 0.2, 1);
+  const sky = SKY_DAY.clone().lerp(SKY_HAZE, haze).lerp(SKY_DUSK, (1 - smooth(2, 14, el)) * day * 0.7).lerp(SKY_NIGHT, 1 - day);
+  scene.background.copy(sky); scene.fog.color.copy(sky);
+  const lit = el > -2;
+  const e = lit ? Math.max(el, 14) * D2R : 50 * D2R, a = lit ? az : 200 * D2R;
+  sunDir.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e));
+  sun.intensity = lit ? 2.7 * smooth(-2, 10, el) * (1 - haze * 0.35) : 0.35;
+  sun.color.set(lit ? '#fff4e6' : '#9fb3ff').lerp(C('#ffc58f'), lit ? 1 - smooth(3, 25, el) : 0);
+  hemi.intensity = 0.5 + 1.05 * day;
+  hemi.color.set('#eef2f4').lerp(C('#4a5a8c'), 1 - day);
+  hemi.groundColor.set('#9a8f74').lerp(C('#1b1b26'), 1 - day);
+  for (const m of nightMats) m.opacity = clamp(nightK + haze * 0.4, 0, 1);
+  for (const [m, c, k] of glows) m.emissive.set(c).multiplyScalar(k * nightK);
+}
+
+/* ---------- geometry helpers ---------- */
+const V2 = (x, y) => new THREE.Vector2(x, y);
+const pairs = f => { const o = []; for (let i = 0; i < f.length; i += 2) o.push([f[i], -f[i + 1]]); return o; }; // [x,north] -> [x,z]
+
+class Flat { // flat ground layer: polygons, ribbons and rectangles in one mesh
+  constructor() { this.p = []; this.i = []; this.tris = []; }
+  poly(rings, keepTris) {
+    const rs = rings.map(pairs).filter(r => r.length > 2);
+    if (!rs.length) return;
+    const cont = rs[0].map(p => V2(p[0], p[1])), holes = rs.slice(1).map(r => r.map(p => V2(p[0], p[1])));
+    const tris = THREE.ShapeUtils.triangulateShape(cont, holes);
+    const all = cont.concat(...holes), b = this.p.length / 2;
+    for (const v of all) this.p.push(v.x, v.y);
+    for (const t of tris) {
+      this.i.push(b + t[0], b + t[1], b + t[2]);
+      if (keepTris) this.tris.push([all[t[0]], all[t[1]], all[t[2]]]);
+    }
+  }
+  ribbon(flat, w) {
+    const pts = pairs(flat).filter((p, k, a) => !k || Math.hypot(p[0] - a[k - 1][0], p[1] - a[k - 1][1]) > 0.05);
+    const n = pts.length; if (n < 2) return;
+    const h = w / 2, b = this.p.length / 2;
+    for (let k = 0; k < n; k++) {
+      const [x, z] = pts[k];
+      const p0 = pts[Math.max(k - 1, 0)], p1 = pts[Math.min(k + 1, n - 1)];
+      let ax = k ? x - p0[0] : p1[0] - x, az = k ? z - p0[1] : p1[1] - z;
+      let bx = k < n - 1 ? p1[0] - x : ax, bz = k < n - 1 ? p1[1] - z : az;
+      let l = Math.hypot(ax, az); ax /= l; az /= l; l = Math.hypot(bx, bz); bx /= l; bz /= l;
+      let nx = -(az + bz), nz = ax + bx; l = Math.hypot(nx, nz);
+      if (l < 1e-6) { nx = -az; nz = ax; l = 1; }
+      nx /= l; nz /= l;
+      const m = h / Math.max(nx * -az + nz * ax, 0.5);
+      this.p.push(x + nx * m, z + nz * m, x - nx * m, z - nz * m);
+      if (k) { const a = b + 2 * (k - 1); this.i.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    }
+  }
+  rect(cx, cz, ux, uz, len, wid) { // centre, unit direction, length along it, width across
+    const vx = -uz * wid / 2, vz = ux * wid / 2, lx = ux * len / 2, lz = uz * len / 2, b = this.p.length / 2;
+    this.p.push(cx - lx + vx, cz - lz + vz, cx + lx + vx, cz + lz + vz, cx + lx - vx, cz + lz - vz, cx - lx - vx, cz - lz - vz);
+    this.i.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  }
+  mesh(color, order) {
+    const n = this.p.length / 2; if (!n) return null;
+    const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3);
+    for (let k = 0; k < n; k++) { pos[3 * k] = this.p[2 * k]; pos[3 * k + 2] = this.p[2 * k + 1]; nor[3 * k + 1] = 1; }
+    const I = this.i, P = this.p;
+    for (let k = 0; k < I.length; k += 3) { // face up
+      const a = I[k], b = I[k + 1], c = I[k + 2];
+      const cy = (P[2 * b + 1] - P[2 * a + 1]) * (P[2 * c] - P[2 * a]) - (P[2 * b] - P[2 * a]) * (P[2 * c + 1] - P[2 * a + 1]);
+      if (cy < 0) { I[k + 1] = c; I[k + 2] = b; }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    g.setIndex(I);
+    const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color, depthWrite: false }));
+    m.renderOrder = order; m.receiveShadow = true; m.matrixAutoUpdate = false;
+    scene.add(m);
+    return m;
+  }
+}
+
+function prism(pts, y0, y1) { // closed vertical prism from a 2D outline [[x,z],...]
+  let s = 0; for (let k = 0; k < pts.length; k++) { const a = pts[k], b = pts[(k + 1) % pts.length]; s += a[0] * b[1] - b[0] * a[1]; }
+  if (s < 0) pts = pts.slice().reverse();
+  const P = [], N = [];
+  const tri = (a, b, c, n) => { P.push(...a, ...b, ...c); N.push(...n, ...n, ...n); };
+  for (let k = 0; k < pts.length; k++) {
+    const [ax, az] = pts[k], [bx, bz] = pts[(k + 1) % pts.length], l = Math.hypot(bx - ax, bz - az) || 1;
+    const n = [(bz - az) / l, 0, -(bx - ax) / l];
+    tri([ax, y0, az], [bx, y1, bz], [bx, y0, bz], n); tri([ax, y0, az], [ax, y1, az], [bx, y1, bz], n);
+  }
+  for (const t of THREE.ShapeUtils.triangulateShape(pts.map(p => V2(p[0], p[1])), [])) {
+    let [a, b, c] = t.map(i => pts[i]);
+    if ((b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1]) < 0) [b, c] = [c, b];
+    tri([a[0], y1, a[1]], [b[0], y1, b[1]], [c[0], y1, c[1]], [0, 1, 0]);
+    tri([a[0], y0, a[1]], [c[0], y0, c[1]], [b[0], y0, b[1]], [0, -1, 0]);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+  return g;
+}
+const tmpC = new THREE.Color();
+function paint(g, color) { // non-indexed geometry with one vertex colour
+  if (g.index) g = g.toNonIndexed();
+  if (g.attributes.uv) g.deleteAttribute('uv');
+  tmpC.set(color);
+  const n = g.attributes.position.count, c = new Float32Array(n * 3);
+  for (let k = 0; k < n; k++) { c[3 * k] = tmpC.r; c[3 * k + 1] = tmpC.g; c[3 * k + 2] = tmpC.b; }
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  return g;
+}
+
+/* ---------- the airport ---------- */
+const COL = { base: '#cfcaa9', urban: '#e2dbc9', grass: '#b4c48a', park: '#a2bd78', wood: '#84a664', water: '#8cc0d2', parking: '#d6d2c6',
+  field: '#bccb8f', apron: '#dcddd8', taxi: '#6d7075', runway: '#4c4f54', stop: '#7c7e81', road: '#a8a59e', major: '#94959a', rail: '#978c80', mark: '#f6f6f2', yellow: '#e9c440' };
+const bldMat = new THREE.MeshLambertMaterial({ vertexColors: true }), cityMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+const nightMats = [], glows = [[cityMat, '#ffc27a', 0.07], [bldMat, '#dfe8ff', 0.12]]; // materials that light up after dark
+const glow = (mesh, c, k) => mesh && glows.push([mesh.material, c, k]);
+const CITY = ['#f1e7d6', '#ecdcc4', '#e5d3bb', '#f5f0e6', '#e8dccb', '#efdcc2', '#e0cfbb', '#f3e5d0', '#eed6cb', '#e9e5d9', '#dfe3e2', '#f0d9b5'];
+const KIND = [null, ['#93abbd', '#eef1f2'], ['#dfe2e4', '#f1f2ef'], ['#e9e7df', '#f3f2ec']];
+const places = [];
+
+// Runways from OurAirports (end-to-end), snapped onto the OSM centrelines: [ends, lat1, lon1, lat2, lon2, width m, displaced ft at each end]
+const RUNWAYS = [
+  ['09', '27', 28.570499, 77.087997, 28.569799, 77.116997, 45, 0, 0],
+  ['10', '28', 28.5672, 77.084801, 28.5585, 77.122498, 45, 0, 0],
+  ['11L', '29R', 28.550125, 77.068176, 28.540747, 77.111877, 45, 0, 0],
+  ['11R', '29L', 28.547171, 77.065491, 28.537729, 77.109528, 60, 2116, 2133],
+];
+
+function numberTexture(txt) {
+  const c = document.createElement('canvas'); c.width = 128; c.height = 256;
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.font = 'bold 104px Arial, Helvetica, sans-serif';
+  const num = txt.replace(/[LRC]/, ''), side = txt.replace(/\d/g, '');
+  x.save(); x.scale(0.62, 1); x.fillText(num, 64 / 0.62, side ? 70 : 128); x.restore();
+  if (side) { x.save(); x.scale(0.62, 1); x.fillText(side, 64 / 0.62, 192); x.restore(); }
+  const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t;
+}
+
+function buildAirport(D) {
+  // base ground
+  const base = new THREE.Mesh(new THREE.CircleGeometry(70000, 48).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: COL.base, depthWrite: false }));
+  base.renderOrder = -30; base.receiveShadow = true; scene.add(base);
+
+  const layer = (list, color, order, keep) => { const f = new Flat(); for (const r of list || []) f.poly(r, keep); f.m = f.mesh(color, order); return f; };
+  layer(D.areas.urban, COL.urban, -29);
+  layer(D.areas.grass, COL.grass, -28);
+  const park = layer(D.areas.park, COL.park, -27, true);
+  const wood = layer(D.areas.wood, COL.wood, -26, true);
+  layer(D.areas.parking, COL.parking, -25);
+  const water = new Flat(); for (const r of D.areas.water || []) water.poly(r); for (const d of D.drains) water.ribbon(d.p, d.w); water.mesh(COL.water, -24);
+  layer(D.aerodrome.map(r => [r]), COL.field, -23);
+  const minor = new Flat(), major = new Flat();
+  for (const [k, list] of Object.entries(D.roads)) if (k !== '_w') for (const p of list) (D.roads._w[k] >= 11 ? major : minor).ribbon(p, D.roads._w[k]);
+  glow(minor.mesh(COL.road, -22), '#ffb35c', 0.12); glow(major.mesh(COL.major, -21), '#ffb35c', 0.35);
+  const rail = new Flat(); for (const p of D.rail) rail.ribbon(p, 4); rail.mesh(COL.rail, -21);
+
+  const taxi = new Flat(), taxiLine = new Flat(), taxiLights = [];
+  for (const t of D.taxiways) {
+    taxi.ribbon(t.p, t.w); taxiLine.ribbon(t.p, 0.7);
+    const pts = pairs(t.p);
+    for (let k = 1; k < pts.length; k++) {
+      const [ax, az] = pts[k - 1], [bx, bz] = pts[k], l = Math.hypot(bx - ax, bz - az);
+      for (let s = 0; s < l; s += 60) taxiLights.push(ax + (bx - ax) * s / l, 0.4, az + (bz - az) * s / l);
+    }
+  }
+  taxi.mesh(COL.taxi, -20);
+  glow(layer(D.aprons, COL.apron, -19).m, '#fff0d4', 0.28);
+  const stop = new Flat(), rwy = new Flat();
+  for (const r of D.runways) (r.s ? stop : rwy).ribbon(r.p, r.w);
+  stop.mesh(COL.stop, -18); rwy.mesh(COL.runway, -17);
+  taxiLine.mesh(COL.yellow, -16);
+
+  // runway markings and lights
+  const segs = [];
+  for (const r of D.runways) if (!r.s) { const p = pairs(r.p); for (let k = 1; k < p.length; k++) segs.push([p[k - 1], p[k]]); }
+  const snap = ([x, z]) => {
+    let best = null, bd = 1e9;
+    for (const [a, b] of segs) {
+      const dx = b[0] - a[0], dz = b[1] - a[1], L = dx * dx + dz * dz, t = clamp(((x - a[0]) * dx + (z - a[1]) * dz) / L, 0, 1);
+      const px = a[0] + t * dx, pz = a[1] + t * dz, d = Math.hypot(x - px, z - pz);
+      if (d < bd) { bd = d; best = [px, pz]; }
+    }
+    return bd < 40 ? best : [x, z];
+  };
+  const mark = new Flat(), edgeL = [], endL = [];
+  for (const [e1, e2, la1, lo1, la2, lo2, w, d1, d2] of RUNWAYS) {
+    const p1 = snap(xz(la1, lo1)), p2 = snap(xz(la2, lo2));
+    const L = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]), ux = (p2[0] - p1[0]) / L, uz = (p2[1] - p1[1]) / L, vx = -uz, vz = ux;
+    const at = (s, lat) => [p1[0] + ux * s + vx * lat, p1[1] + uz * s + vz * lat];
+    for (const lat of [-(w / 2 - 0.8), w / 2 - 0.8]) { const [cx, cz] = at(L / 2, lat); mark.rect(cx, cz, ux, uz, L, 0.9); }
+    for (let s = 0; s <= L; s += 60) for (const lat of [-w / 2 - 1, w / 2 + 1]) edgeL.push(...at(s, lat));
+    const ends = [[e1, 0, 1, d1 * FT], [e2, L, -1, d2 * FT]];
+    for (const [name, s0, dir, disp] of ends) {
+      const th = s0 + dir * disp, du = [ux * dir, uz * dir];
+      const bars = w >= 60 ? 8 : 6, gap = (w / 2 - 3 - 1.8) / bars;
+      for (let j = 0; j < bars; j++) for (const sd of [-1, 1]) { const [cx, cz] = at(th + dir * 21, sd * (1.8 + gap * (j + 0.5))); mark.rect(cx, cz, du[0], du[1], 30, gap * 0.6); }
+      for (const [d, n] of [[150, 3], [300, 3], [600, 2], [750, 2], [900, 1]]) for (let j = 0; j < n; j++) for (const sd of [-1, 1]) { const [cx, cz] = at(th + dir * (d + 11), sd * (9 + j * 3.3 + 0.9)); mark.rect(cx, cz, du[0], du[1], 22.5, 1.8); }
+      for (const sd of [-1, 1]) { const [cx, cz] = at(th + dir * 422, sd * (w >= 60 ? 13.5 : 12)); mark.rect(cx, cz, du[0], du[1], 45, 6); }
+      const tex = numberTexture(name), [cx, cz] = at(th + dir * 63, 0);
+      const num = new THREE.Mesh(new THREE.PlaneGeometry(14, 28).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ map: tex, transparent: true, depthWrite: false }));
+      num.position.set(cx, 0, cz); num.rotation.y = Math.atan2(-du[0], -du[1]); num.renderOrder = -15; num.receiveShadow = true; scene.add(num);
+      for (let k = -w / 2; k <= w / 2; k += 4) { endL.push(...at(th - dir * 2, k), 0); endL.push(...at(s0 === 0 ? L + 2 : -2, k), 1); }
+    }
+    for (let s = 110; s < L - 110; s += 50) { const [cx, cz] = at(s, 0); mark.rect(cx, cz, ux, uz, 30, 0.9); }
+  }
+  mark.mesh(COL.mark, -15);
+
+  // night lights: runway edges (white), thresholds (green), ends (red), taxiways (green dots)
+  const lights = (arr, color, size) => {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+    const m = new THREE.PointsMaterial({ color, size: size * pixelRatio, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, fog: false });
+    nightMats.push(m); const p = new THREE.Points(g, m); p.renderOrder = 5; scene.add(p);
+  };
+  const ed = []; for (let k = 0; k < edgeL.length; k += 2) ed.push(edgeL[k], 0.5, edgeL[k + 1]);
+  lights(ed, '#fff7d6', 2.6);
+  const grn = [], red = []; for (let k = 0; k < endL.length; k += 3) (endL[k + 2] ? red : grn).push(endL[k], 0.5, endL[k + 1]);
+  lights(grn, '#3dff7a', 3); lights(red, '#ff3b30', 3);
+  lights(taxiLights, '#41d17a', 1.5);
+
+  // buildings, cut into tiles so the camera can skip what it can't see
+  const tiles = new Map();
+  for (const b of D.buildings) {
+    const h = b[0], kind = b[1], pts = pairs(b.slice(2));
+    if (pts.length < 3) continue;
+    const key = (kind ? 'a' : 'c') + Math.floor(pts[0][0] / 1400) + ',' + Math.floor(pts[0][1] / 1400);
+    let T = tiles.get(key); if (!T) tiles.set(key, T = { p: [], n: [], c: [], i: [], city: !kind });
+    const wall = kind ? KIND[kind][0] : CITY[Math.abs(Math.round(pts[0][0] * 7 + pts[0][1] * 13)) % CITY.length];
+    const roof = kind ? KIND[kind][1] : wall;
+    addBuilding(T, pts, h, wall, roof, !kind);
+  }
+  for (const T of tiles.values()) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(T.p, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(T.n, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(T.c, 3));
+    g.setIndex(T.i); g.computeBoundingSphere();
+    const m = new THREE.Mesh(g, T.city ? cityMat : bldMat); m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = false; scene.add(m);
+  }
+
+  // jet bridges
+  const box = new THREE.BoxGeometry(1, 1, 1), parts = [], M = new THREE.Matrix4();
+  for (const f of D.bridges) {
+    const p = pairs(f);
+    for (let k = 1; k < p.length; k++) {
+      const [ax, az] = p[k - 1], [bx, bz] = p[k], L = Math.hypot(bx - ax, bz - az); if (L < 1) continue;
+      M.compose(new THREE.Vector3((ax + bx) / 2, 5, (az + bz) / 2), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(bx - ax, bz - az)), new THREE.Vector3(3.4, 3, L));
+      parts.push(paint(box.clone().applyMatrix4(M), '#d7dbdf'));
+    }
+  }
+  if (parts.length) { const m = new THREE.Mesh(mergeGeometries(parts), bldMat); m.castShadow = m.receiveShadow = true; scene.add(m); }
+
+  // trees in parks and woods
+  const spots = [];
+  const plant = (f, per) => { for (const [a, b, c] of f.tris) {
+    const area = Math.abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) / 2;
+    let n = area / per; while (n > 0 && spots.length < 9000) { if (rnd() < n) { let u = rnd(), v = rnd(); if (u + v > 1) { u = 1 - u; v = 1 - v; }
+      spots.push([a.x + u * (b.x - a.x) + v * (c.x - a.x), a.y + u * (b.y - a.y) + v * (c.y - a.y)]); } n -= 1; } } };
+  plant(wood, 160); plant(park, 420);
+  if (spots.length) {
+    const crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshLambertMaterial({ flatShading: true }), spots.length);
+    const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.25, 0.35, 1, 5).translate(0, 0.5, 0), new THREE.MeshLambertMaterial({ color: '#7a6450' }), spots.length);
+    const greens = ['#6f9a4c', '#7fa755', '#5f8a43', '#8aae5c', '#739b52'].map(C);
+    spots.forEach(([x, z], k) => {
+      const s = 2.4 + rnd() * 2.6, h = 2 + rnd() * 2;
+      M.compose(new THREE.Vector3(x, h + s * 0.8, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rnd() * 6, 0)), new THREE.Vector3(s, s * 1.05, s)); crown.setMatrixAt(k, M);
+      crown.setColorAt(k, greens[k % greens.length]);
+      M.compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion(), new THREE.Vector3(1, h + s * 0.3, 1)); trunk.setMatrixAt(k, M);
+    });
+    crown.castShadow = true; crown.receiveShadow = true; scene.add(crown, trunk);
+  }
+
+  // windsocks
+  for (const [x, n] of D.socks) {
+    const g = new THREE.Group(); g.position.set(x, 0, -n);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.15, 6, 6).translate(0, 3, 0), new THREE.MeshLambertMaterial({ color: '#e8e8e8' }));
+    const sock = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.7, 4, 10, 1, true).rotateX(Math.PI / 2).translate(0, 0, 2), new THREE.MeshLambertMaterial({ color: '#ff6a1f', side: THREE.DoubleSide }));
+    sock.position.y = 5.6; g.add(pole, sock); g.userData.sock = sock; socks.push(g); scene.add(g);
+  }
+
+  for (const [x, n, name] of D.labels) places.push({ x, z: -n, name: name.replace('Terminal ', 'T').replace('Freight T', 'Cargo t'), el: null });
+}
+const socks = [];
+
+function addBuilding(T, pts, h, wall, roof, city) {
+  let s = 0; for (let k = 0; k < pts.length; k++) { const a = pts[k], b = pts[(k + 1) % pts.length]; s += a[0] * b[1] - b[0] * a[1]; }
+  if (s < 0) pts = pts.slice().reverse();
+  const cw = tmpC.set(wall), wr = cw.r, wg = cw.g, wb = cw.b;
+  const cr = new THREE.Color(roof); if (city) cr.multiplyScalar(1.05);
+  for (let k = 0; k < pts.length; k++) {
+    const [ax, az] = pts[k], [bx, bz] = pts[(k + 1) % pts.length], l = Math.hypot(bx - ax, bz - az) || 1, nx = (bz - az) / l, nz = -(bx - ax) / l;
+    const b = T.p.length / 3;
+    T.p.push(ax, 0, az, bx, 0, bz, bx, h, bz, ax, h, az);
+    for (let j = 0; j < 4; j++) { T.n.push(nx, 0, nz); T.c.push(wr, wg, wb); }
+    T.i.push(b, b + 2, b + 1, b, b + 3, b + 2);
+  }
+  const b = T.p.length / 3;
+  for (const [x, z] of pts) { T.p.push(x, h, z); T.n.push(0, 1, 0); T.c.push(cr.r, cr.g, cr.b); }
+  for (const t of THREE.ShapeUtils.triangulateShape(pts.map(p => V2(p[0], p[1])), [])) {
+    let [i, j, k] = t; const a = pts[i], q = pts[j], c = pts[k];
+    if ((q[1] - a[1]) * (c[0] - a[0]) - (q[0] - a[0]) * (c[1] - a[1]) < 0) [j, k] = [k, j];
+    T.i.push(b + i, b + j, b + k);
+  }
+}
+
+/* ---------- aircraft models ---------- */
+const AIRLINES = {
+  IGO: ['IndiGo', '#20258f', '#20258f'], AIC: ['Air India', '#a3173a', '#a3173a', '#5c1230'], AXB: ['Air India Express', '#f26b21', '#0c7c7a'],
+  AKJ: ['Akasa Air', '#ff6b1a', '#ff6b1a'], SEJ: ['SpiceJet', '#d71920', '#d71920'], LLR: ['Alliance Air', '#c8102e', '#9aa0a6'],
+  SDG: ['Star Air', '#1b3d8f', '#f07c22'], FLG: ['Fly91', '#7e2f8e', '#7e2f8e'], BDA: ['Blue Dart', '#1d4aa8', '#ffcc00'],
+  UAE: ['Emirates', '#d71921', '#f4f4f4'], ETD: ['Etihad', '#b4955f', '#b4955f', '#d8cfc0'], QTR: ['Qatar Airways', '#5c0632', '#c9ccd1'],
+  SIA: ['Singapore Airlines', '#1f2a5c', '#1f2a5c'], THY: ['Turkish Airlines', '#c8102e', '#c9ccd1'], DLH: ['Lufthansa', '#0a1d3d', '#0a1d3d'],
+  BAW: ['British Airways', '#1b2a5a', '#c9ccd1'], AFR: ['Air France', '#0b2a63', '#c9ccd1'], KLM: ['KLM', '#00a1de', '#c9ccd1'],
+  UAL: ['United', '#1b3b86', '#1b3b86'], AAL: ['American', '#c0c5ca', '#c0c5ca'], ACA: ['Air Canada', '#1d1d1f', '#c9ccd1'],
+  VIR: ['Virgin Atlantic', '#e10a0a', '#c9ccd1'], FDB: ['flydubai', '#1d4f91', '#f15a22'], ABY: ['Air Arabia', '#e2231a', '#c9ccd1'],
+  GFA: ['Gulf Air', '#b4975a', '#c9ccd1'], OMA: ['Oman Air', '#8b6b3e', '#c9ccd1'], SVA: ['Saudia', '#9a7b4f', '#c9ccd1'],
+  KAC: ['Kuwait Airways', '#0b4ea2', '#c9ccd1'], ALK: ['SriLankan', '#1b3f8f', '#c9ccd1'], BBC: ['Biman', '#c8102e', '#c9ccd1'],
+  RNA: ['Nepal Airlines', '#c8102e', '#c9ccd1'], DRK: ['Drukair', '#f6a800', '#c9ccd1'], UZB: ['Uzbekistan Airways', '#00a3e0', '#c9ccd1'],
+  CPA: ['Cathay Pacific', '#006564', '#c9ccd1'], THA: ['Thai Airways', '#4b0a63', '#c9ccd1'], MAS: ['Malaysia Airlines', '#003a70', '#c9ccd1'],
+  JAL: ['Japan Airlines', '#e60012', '#c9ccd1'], ANA: ['ANA', '#13448f', '#13448f'], CES: ['China Eastern', '#c8102e', '#c9ccd1'],
+  AFL: ['Aeroflot', '#1d3f8c', '#c9ccd1'], FDX: ['FedEx', '#4d148c', '#ff6600'], UPS: ['UPS', '#351c15', '#351c15', '#351c15'],
+  AZG: ['Silk Way West', '#1b4d8f', '#c9ccd1'], IFC: ['Indian Air Force', '#8c949c', '#8c949c', '#8c949c'], ETH: ['Ethiopian', '#078930', '#c9ccd1'],
+  KAL: ['Korean Air', '#7fb3dd', '#c9ccd1'], ARG: ['Ariana', '#1b3d8f', '#c9ccd1'], AFG: ['Ariana', '#1b3d8f', '#c9ccd1'], TGW: ['Scoot', '#ffd200', '#ffd200'],
+};
+const TYPES = {
+  A19N: ['Airbus A319neo', 33.8], A319: ['Airbus A319', 33.8], A320: ['Airbus A320', 37.6], A20N: ['Airbus A320neo', 37.6], A321: ['Airbus A321', 44.5], A21N: ['Airbus A321neo', 44.5],
+  B737: ['Boeing 737-700', 33.6], B738: ['Boeing 737-800', 39.5], B739: ['Boeing 737-900', 42.1], B38M: ['Boeing 737 MAX 8', 39.5], B39M: ['Boeing 737 MAX 9', 42.2],
+  B752: ['Boeing 757-200', 47.3], B763: ['Boeing 767-300', 54.9], B772: ['Boeing 777-200', 63.7], B77L: ['Boeing 777-200LR', 63.7], B77W: ['Boeing 777-300ER', 73.9],
+  B788: ['Boeing 787-8', 56.7], B789: ['Boeing 787-9', 62.8], B78X: ['Boeing 787-10', 68.3], B744: ['Boeing 747-400', 70.7], B748: ['Boeing 747-8', 76.3],
+  A332: ['Airbus A330-200', 58.8], A333: ['Airbus A330-300', 63.7], A339: ['Airbus A330-900', 63.7], A359: ['Airbus A350-900', 66.8], A35K: ['Airbus A350-1000', 73.8],
+  A388: ['Airbus A380', 72.7], A306: ['Airbus A300-600', 54.1], A310: ['Airbus A310', 46.7], MD11: ['MD-11', 61.6],
+  AT72: ['ATR 72', 27.2], AT75: ['ATR 72-500', 27.2], AT76: ['ATR 72-600', 27.2], DH8D: ['Dash 8 Q400', 32.8], E75S: ['Embraer 175', 31.7], E75L: ['Embraer 175', 31.7],
+  E190: ['Embraer 190', 36.2], E195: ['Embraer 195', 38.7], E290: ['Embraer E190-E2', 36.2], CRJ7: ['CRJ700', 32.5], CRJ9: ['CRJ900', 36.2],
+  C17: ['C-17 Globemaster', 53], C130: ['C-130 Hercules', 29.8], C30J: ['C-130J Hercules', 34.4], IL76: ['Il-76', 46.6], B350: ['King Air 350', 14.2],
+  C208: ['Cessna Caravan', 11.5], PC12: ['Pilatus PC-12', 14.4], GLF6: ['Gulfstream G650', 30.4], GLEX: ['Global Express', 30.3], CL60: ['Challenger 600', 20.9], F2TH: ['Falcon 2000', 20.2],
+};
+const WIDE = new Set('A332 A333 A338 A339 A359 A35K A388 B744 B748 B762 B763 B764 B772 B77L B77W B788 B789 B78X MD11 A306 A310 IL76 C17 A343 A346 B77F A400'.split(' '));
+const QUAD = new Set('A388 B744 B748 A343 A346 IL76 C17 A400'.split(' '));
+const PROP = new Set('AT72 AT75 AT76 AT43 AT45 AT46 DH8A DH8B DH8C DH8D C130 C30J D228 SF34 B350 C208 PC12 DHC6'.split(' '));
+
+const models = new Map();
+function planeModel(type, ac) {
+  const kind = QUAD.has(type) ? 'quad' : WIDE.has(type) ? 'wide' : PROP.has(type) ? 'prop' : 'narrow';
+  const key = kind + ac;
+  if (models.has(key)) return models.get(key);
+  const lv = AIRLINES[ac] || ['', '#8a93a0', '#c9ccd1'];
+  const white = '#f6f7f9', grey = '#c7cbd0', dark = '#2a2e35';
+  const wide = kind === 'wide' || kind === 'quad', prop = kind === 'prop';
+  const L = wide ? 64 : prop ? 27 : 37.6, r = wide ? 2.9 : prop ? 1.35 : 2, s = (wide ? 61 : prop ? 27 : 35.8) / 2;
+  const P = [];
+  const cyl = (rt, rb, len, a0 = 0, al = Math.PI * 2) => new THREE.CylinderGeometry(rt, rb, len, 18, 1, true, a0, al).rotateX(Math.PI / 2);
+  P.push(paint(cyl(r, r, 0.62 * L, Math.PI / 2, Math.PI).translate(0, 0, -0.05 * L), white));
+  P.push(paint(cyl(r, r, 0.62 * L, -Math.PI / 2, Math.PI).translate(0, 0, -0.05 * L), lv[3] || white));
+  P.push(paint(new THREE.SphereGeometry(r, 18, 12).scale(1, 1, 0.15 * L / r).translate(0, 0, -0.36 * L), white));
+  P.push(paint(new THREE.SphereGeometry(r * 1.015, 12, 4, Math.PI * 1.5 - 0.75, 1.5, 0.62, 0.42).scale(1, 1, 0.15 * L / r).translate(0, 0, -0.36 * L), dark));
+  const tail = cyl(0.16 * r, r, 0.24 * L).translate(0, 0, 0.38 * L), tp = tail.attributes.position;
+  for (let k = 0; k < tp.count; k++) tp.setY(k, tp.getY(k) + (tp.getZ(k) - 0.26 * L) / (0.24 * L) * 0.62 * r);
+  P.push(paint(tail, white));
+  // wings
+  const wy = prop ? 0.88 * r : -0.45 * r, cr = (prop ? 0.11 : 0.2) * L, ct = cr * (prop ? 0.6 : 0.28), sw = prop ? 0.04 * s : 0.5 * s, wz = prop ? -0.08 * L : -0.13 * L;
+  for (const sd of [1, -1]) {
+    const g = prism([[0, wz], [sd * s, wz + sw], [sd * s, wz + sw + ct], [0, wz + cr]], -0.18, 0.18);
+    const p = g.attributes.position; for (let k = 0; k < p.count; k++) p.setY(k, p.getY(k) + wy + Math.abs(p.getX(k)) * (prop ? 0.01 : 0.085));
+    P.push(paint(g, grey));
+    if (kind === 'narrow') P.push(paint(prism([[0, 0], [2.2, 0.7], [2.2, 1.3], [0, ct * 0.9]], -0.08, 0.08).rotateZ(Math.PI / 2).translate(sd * s, wy + s * 0.085, wz + sw), lv[1]));
+    // engines
+    const xs = kind === 'quad' ? [0.28, 0.5] : prop ? [0.34] : [wide ? 0.31 : 0.33];
+    for (const f of xs) {
+      const ex = sd * f * s, lez = wz + sw * f, re = prop ? 0.55 : wide ? 1.55 : 1.0, le = prop ? 3.6 : wide ? 6.2 : 4.3;
+      const ey = prop ? wy + 0.2 : wy + s * f * 0.085 - re * 1.15;
+      P.push(paint(cyl(re * 0.8, re, le).translate(ex, ey, lez - (prop ? 0.8 : le * 0.35)), lv[2]));
+      if (prop) for (let b = 0; b < 2; b++) P.push(paint(new THREE.BoxGeometry(0.22, 3.6, 0.1).rotateZ(b * Math.PI / 2 + 0.4).translate(ex, ey, lez - 0.8 - le / 2 - 0.1), dark));
+      else P.push(paint(new THREE.CircleGeometry(re * 0.82, 14).rotateY(Math.PI).translate(ex, ey, lez - le * 0.35 - le / 2 - 0.02), dark));
+    }
+  }
+  // tail fin and stabilisers
+  const hf = (wide ? 0.17 : prop ? 0.2 : 0.2) * L, fz = 0.31 * L, fc = 0.18 * L;
+  P.push(paint(prism([[0, fz], [hf, fz + hf * 0.75], [hf, fz + hf * 0.75 + fc * 0.42], [0, fz + fc]], -0.2, 0.2).rotateZ(Math.PI / 2).translate(0, 0.62 * r, 0), lv[1]));
+  const hs = (prop ? 0.13 : 0.17) * L, hz = prop ? fz + hf * 0.75 : 0.39 * L, hc = 0.1 * L, hy = prop ? 0.62 * r + hf : 0.35 * r;
+  for (const sd of [1, -1]) P.push(paint(prism([[0, hz], [sd * hs, hz + hs * 0.5], [sd * hs, hz + hs * 0.5 + hc * 0.4], [0, hz + hc]], hy - 0.12, hy + 0.12), prop ? lv[1] : grey));
+  const geo = mergeGeometries(P); geo.computeBoundingBox();
+  const m = { geo, L, lift: -geo.boundingBox.min.y + 0.4, mat: new THREE.MeshLambertMaterial({ vertexColors: true }) };
+  models.set(key, m);
+  return m;
+}
+
+/* ---------- live planes ---------- */
+const planes = new Map();
+const tagsEl = $('tags');
+let selected = null, following = false, lastData = 0, failures = 0, firstData = true;
+const beaconGeo = new THREE.SphereGeometry(0.6, 6, 4), beaconMat = new THREE.MeshBasicMaterial({ color: '#ff2d2d', fog: false });
+const ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ff6a2b', transparent: true, opacity: 0.9, depthWrite: false }));
+ring.renderOrder = -10; ring.visible = false; scene.add(ring);
+const dropLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 1, 0)]), new THREE.LineDashedMaterial({ color: '#ff6a2b', dashSize: 0.05, gapSize: 0.04 }));
+dropLine.computeLineDistances(); dropLine.visible = false; scene.add(dropLine);
+
+const aglOf = a => a.alt === 'ground' ? 0 : a.alt == null ? null : Math.max(0, (a.alt + (weather.qnh - 1013.25) * 27.3 - ELEV_FT) * FT);
+
+function ingest(j, recv) {
+  const lag = clamp(recv - (j.now || recv), 0, 10000);
+  const seenHex = new Set();
+  for (const a of j.ac || []) {
+    if (a.c && a.c[0] === 'C') continue;             // ground vehicles and obstacles
+    if (!a.f && !a.t) continue;
+    const [x, z] = xz(a.lat, a.lon), dist = Math.hypot(x, z);
+    let agl = aglOf(a);
+    if (agl == null || dist > 60000 || agl > 7000) continue;
+    const gs = (a.gs || 0) * KT;
+    const ground = a.alt === 'ground' || (agl < 25 && gs < 41);
+    if (ground) agl = 0;
+    const fix = { t: recv - lag - (a.seen || 0) * 1000, x, z, agl, gs, trk: (a.trk ?? a.hdg ?? 0) * D2R, hdg: a.hdg != null ? a.hdg * D2R : null, vr: (a.vr || 0) * FT / 60, ground, alt: a.alt };
+    let p = planes.get(a.h);
+    if (!p) { p = makePlane(a, fix); planes.set(a.h, p); }
+    if (!ground) p.lastAir = recv;
+    p.fix = fix; p.seen = recv; p.a = a; seenHex.add(a.h);
+  }
+  for (const [h, p] of planes) if (recv - p.seen > 45000) removePlane(h, p);
+  lastData = recv;
+  $('count').textContent = planes.size;
+  if (selected) showSheet(selected);
+  if (!$('list').hidden && $('list').classList.contains('open')) renderList();
+}
+
+function makePlane(a, fix) {
+  const code = (a.f || '').slice(0, 3).toUpperCase();
+  const ac = /^[A-Z]{3}\d/.test(a.f || '') ? code : '';
+  const m = planeModel(a.t, ac), len = (TYPES[a.t] || [0, a.c === 'A1' ? 10 : a.c === 'A2' ? 20 : 38])[1];
+  const mesh = new THREE.Mesh(m.geo, m.mat); mesh.castShadow = true;
+  const beacon = new THREE.Mesh(beaconGeo, beaconMat); beacon.position.set(0, 2.2 * (m.L / 37.6), 0);
+  const body = new THREE.Group(); body.add(mesh, beacon); body.rotation.order = 'YXZ';
+  scene.add(body);
+  const tag = document.createElement('button'); tag.className = 'tag'; tag.type = 'button';
+  tag.addEventListener('click', e => { e.stopPropagation(); select(a.h); });
+  tagsEl.appendChild(tag);
+  const yaw = fix.ground && fix.gs < 1 && fix.hdg != null ? fix.hdg : fix.trk;
+  return { hex: a.h, body, mesh, beacon, tag, airline: ac, model: m, scale: len / m.L, x: fix.x, z: fix.z, agl: fix.agl, yaw, turn: 0, pitch: 0, lastAir: 0, tagText: '' };
+}
+function removePlane(h, p) {
+  scene.remove(p.body); p.tag.remove(); planes.delete(h);
+  if (selected === h) closeSheet();
+}
+
+function phase(p) {
+  const f = p.fix, kn = f.gs / KT;
+  if (f.ground) {
+    if (kn < 3) return ['Parked', '#8a8f98'];
+    if (kn < 40) return ['Taxiing', '#d99a12'];
+    return now() - p.lastAir < 120000 ? ['Landing roll', '#ff6a2b'] : ['Taking off', '#ff6a2b'];
+  }
+  const d = Math.hypot(p.x, p.z), closing = -(Math.sin(f.trk) * p.x - Math.cos(f.trk) * p.z) > 0;
+  if (f.vr < -1.5 && closing) return [d < 9000 && f.agl < 700 ? 'Landing' : 'Arriving', '#2f6fdb'];
+  if (f.vr > 1.5 && !closing) return ['Departing', '#18a957'];
+  return ['Flying nearby', '#7b61c9'];
+}
+
+function airlineName(p) { return (AIRLINES[p.airline] || [''])[0]; }
+function typeName(t) { return TYPES[t] ? TYPES[t][0] : t || 'Unknown type'; }
+function callsign(a) { return a.f || a.r || a.h.toUpperCase(); }
+
+const last = { t: performance.now() };
+function animatePlanes(dt, camDist) {
+  const T = now(), k = 1 - Math.exp(-dt / 0.35), kh = 1 - Math.exp(-dt / 0.5);
+  const blink = (T % 1300) < 130;
+  for (const p of planes.values()) {
+    const f = p.fix, age = clamp((T - f.t) / 1000, 0, f.ground ? 5 : 20);
+    const moving = f.gs > (f.ground ? 1 : 0);
+    const px = f.x + (moving ? Math.sin(f.trk) * f.gs * age : 0), pz = f.z - (moving ? Math.cos(f.trk) * f.gs * age : 0);
+    const pa = f.ground ? 0 : Math.max(0, f.agl + f.vr * age);
+    if (Math.hypot(px - p.x, pz - p.z) > 2500) { p.x = px; p.z = pz; p.agl = pa; }
+    p.x += (px - p.x) * k; p.z += (pz - p.z) * k; p.agl += (pa - p.agl) * k;
+    const want = moving ? f.trk : f.hdg ?? p.yaw, d = angDiff(want, p.yaw) * kh;
+    p.yaw += d; p.turn += (d / Math.max(dt, 1e-3) - p.turn) * kh;
+    const pitchWant = f.ground ? 0 : clamp(Math.atan2(f.vr, Math.max(f.gs, 40)) * 0.8 + (pa < 60 && f.vr < 0 ? 0.05 : 0), -0.2, 0.25);
+    p.pitch += (pitchWant - p.pitch) * kh;
+    const boost = f.ground ? clamp(camDist / 2600, 1, 2.2) : clamp(camDist / 1100, 1, 6);
+    const sc = p.scale * boost;
+    p.mesh.scale.setScalar(sc); p.beacon.scale.setScalar(sc * (1 + nightK)); p.beacon.position.y = 2.2 * p.model.L / 37.6 * sc; p.beacon.visible = blink;
+    p.body.position.set(p.x, p.agl + p.model.lift * sc, p.z);
+    p.body.rotation.set(p.pitch, -p.yaw, f.ground ? 0 : clamp(-p.turn * 8, -0.45, 0.45));
+  }
+}
+
+/* ---------- labels ---------- */
+const v3 = new THREE.Vector3();
+function project(x, y, z) {
+  v3.set(x, y, z).project(camera);
+  return v3.z < 1 && Math.abs(v3.x) < 1.15 && Math.abs(v3.y) < 1.15 ? [(v3.x + 1) / 2 * innerWidth, (1 - v3.y) / 2 * innerHeight] : null;
+}
+function updateTags(camDist) {
+  const showParked = camDist < 3800;
+  for (const p of planes.values()) {
+    const f = p.fix, [ph, col] = phase(p), isSel = p.hex === selected;
+    const show = isSel || !f.ground || f.gs > 1 || showParked;
+    const s = show && project(p.body.position.x, p.body.position.y + 12 * p.mesh.scale.x, p.body.position.z);
+    if (!s) { if (p.tag.style.display !== 'none') p.tag.style.display = 'none'; continue; }
+    const alt = f.ground ? '' : fmt(f.alt === 'ground' ? 0 : f.alt) + ' ft';
+    const text = `<i style="--c:${col}"></i>${esc(callsign(p.a))}${alt ? `<small>${alt}</small>` : ''}`;
+    if (text !== p.tagText) { p.tag.innerHTML = text; p.tagText = text; p.tag.setAttribute('aria-label', `${callsign(p.a)}, ${ph}`); }
+    p.tag.classList.toggle('sel', isSel);
+    p.tag.style.display = '';
+    p.tag.style.transform = `translate(${s[0].toFixed(1)}px,${s[1].toFixed(1)}px) translate(-50%,-100%)`;
+    p.tag.style.zIndex = isSel ? 3 : f.ground ? 1 : 2;
+  }
+  for (const pl of places) {
+    if (!pl.el) { pl.el = document.createElement('div'); pl.el.className = 'place'; pl.el.textContent = pl.name; tagsEl.appendChild(pl.el); }
+    const s = camDist < 9000 && camDist > 250 && project(pl.x, 40, pl.z);
+    pl.el.style.display = s ? '' : 'none';
+    if (s) pl.el.style.transform = `translate(${s[0].toFixed(1)}px,${s[1].toFixed(1)}px) translate(-50%,-50%)`;
+  }
+}
+
+/* ---------- selection, sheet, list ---------- */
+function select(hex, follow) {
+  if (!planes.has(hex)) return;
+  selected = hex; showSheet(hex);
+  if (follow) setFollow(true);
+  else if (!following) { const p = planes.get(hex); flyTo([p.x, p.z], p.fix.ground ? 420 : 1400, 0.95, null, 1200); }
+}
+function showSheet(hex) {
+  const p = planes.get(hex); if (!p) return;
+  const a = p.a, f = p.fix, [ph, col] = phase(p);
+  $('callsign').textContent = callsign(a);
+  $('airline').textContent = [airlineName(p), typeName(a.t)].filter(Boolean).join(' · ');
+  $('phase').style.setProperty('--c', col); $('phase').querySelector('span').textContent = ph;
+  const facts = [
+    ['Altitude', f.ground ? 'On ground' : fmt(f.alt) + ' ft'], ['Speed', fmt(f.gs / KT) + ' kn'], ['From DEL', (Math.hypot(p.x, p.z) / 1000).toFixed(1) + ' km'],
+    ['Heading', fmt(((p.yaw / D2R) % 360 + 360) % 360) + '°'], ['Climb', f.ground ? '—' : (f.vr > 0 ? '+' : '') + fmt(f.vr / FT * 60) + ' ft/min'], ['Reg', a.r || '—'],
+  ];
+  $('facts').innerHTML = facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('');
+  $('track').href = `https://globe.adsb.fi/?icao=${encodeURIComponent(a.h)}`;
+  $('sheet').classList.add('open');
+}
+function closeSheet() { selected = null; setFollow(false); $('sheet').classList.remove('open'); ring.visible = dropLine.visible = false; }
+function setFollow(on) {
+  following = on && !!selected;
+  $('follow').classList.toggle('on', following); $('follow').textContent = following ? 'Following · tap to stop' : 'Follow this plane';
+  controls.enablePan = !following;
+  controls.touches.ONE = following ? THREE.TOUCH.ROTATE : THREE.TOUCH.PAN;
+  controls.mouseButtons.LEFT = following ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
+  if (following) { const p = planes.get(selected); const d = camera.position.distanceTo(controls.target); flyTo([p.x, p.z], clamp(d, 160, p.fix.ground ? 380 : innerWidth < 640 ? 520 : 750), null, null, 900); }
+}
+$('close').onclick = closeSheet;
+$('follow').onclick = () => setFollow(!following);
+
+const ORDER = ['Landing', 'Arriving', 'Landing roll', 'Taking off', 'Departing', 'Taxiing', 'Parked', 'Flying nearby'];
+function renderList() {
+  const groups = new Map(ORDER.map(k => [k, []]));
+  for (const p of planes.values()) groups.get(phase(p)[0]).push(p);
+  let html = '';
+  for (const [k, list] of groups) {
+    if (!list.length) continue;
+    list.sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z));
+    html += `<h3>${k} · ${list.length}</h3>` + list.map(p => {
+      const f = p.fix, col = phase(p)[1];
+      const right = f.ground ? (f.gs > 1 ? fmt(f.gs / KT) + ' kn' : '') : fmt(f.alt) + ' ft';
+      return `<button type="button" data-h="${esc(p.hex)}"><i style="--c:${col}"></i><b>${esc(callsign(p.a))}</b><em>${right}</em><span>${esc([airlineName(p), typeName(p.a.t)].filter(Boolean).join(' · '))}</span></button>`;
+    }).join('');
+  }
+  $('rows').innerHTML = html || `<p>${lastData ? 'No planes around Delhi right now.' : 'Waiting for live flights…'}</p>`;
+}
+function toggleList(open) {
+  $('list').classList.toggle('open', open); $('listBtn').setAttribute('aria-expanded', open); $('listBtn').classList.toggle('on', open);
+  if (open) { renderList(); $('sheet').classList.remove('open'); }
+  else if (selected) $('sheet').classList.add('open');
+}
+$('listBtn').onclick = () => toggleList(!$('list').classList.contains('open'));
+$('listClose').onclick = () => toggleList(false);
+$('rows').onclick = e => { const b = e.target.closest('button[data-h]'); if (b) { toggleList(false); select(b.dataset.h); } };
+
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 3200); }
+
+$('watch').onclick = () => {
+  const ps = [...planes.values()];
+  const by = name => ps.filter(p => phase(p)[0] === name).sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z));
+  const pick = by('Landing')[0] || by('Landing roll')[0] || by('Arriving').find(p => p.fix.agl < 2500) || by('Arriving')[0];
+  if (pick) { toggleList(false); select(pick.hex, true); toast(`Following ${callsign(pick.a)} in to land`); return; }
+  const alt = by('Taking off')[0] || by('Taxiing')[0] || by('Departing')[0];
+  if (alt) { toggleList(false); select(alt.hex, true); toast(`No arrivals right now. Following ${callsign(alt.a)}, ${phase(alt)[0].toLowerCase()}`); return; }
+  toast(lastData ? 'Nothing is moving right now. Try again in a minute.' : 'Waiting for live flights…');
+};
+
+/* ---------- camera moves ---------- */
+const VIEWS = { all: [[0, 120], 7800, 0.86, 0], t3: [[-860, 140], 1500, 0.95, 0.35], t1: [[2330, -1110], 1250, 0.95, -0.3] };
+let tween = null;
+function flyTo(t, dist, polar, az, ms) {
+  const sph = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+  tween = { t0: performance.now(), ms, from: { x: controls.target.x, z: controls.target.z, r: sph.radius, p: sph.phi, a: sph.theta },
+    to: { x: t[0], z: t[1], r: dist, p: polar ?? sph.phi, a: az == null ? sph.theta : sph.theta + angDiff(az, sph.theta) } };
+}
+function stepTween(T) {
+  if (!tween) return;
+  let u = clamp((T - tween.t0) / tween.ms, 0, 1); u = u < 0.5 ? 4 * u ** 3 : 1 - (-2 * u + 2) ** 3 / 2;
+  const f = tween.from, t = tween.to, L = (a, b) => a + (b - a) * u;
+  let tx = L(f.x, t.x), tz = L(f.z, t.z);
+  if (following && selected && planes.has(selected)) { const p = planes.get(selected); tx = L(f.x, p.x); tz = L(f.z, p.z); }
+  controls.target.set(tx, 0, tz);
+  camera.position.setFromSpherical(new THREE.Spherical(L(f.r, t.r), L(f.p, t.p), L(f.a, t.a))).add(controls.target);
+  camera.lookAt(controls.target);
+  if (u >= 1) tween = null;
+}
+for (const b of document.querySelectorAll('[data-view]')) b.onclick = () => { setFollow(false); const v = VIEWS[b.dataset.view]; flyTo(v[0], v[1], v[2], v[3], 1400); };
+controls.addEventListener('start', () => { tween = null; });
+
+// tap a plane in the 3D view
+let down = null;
+renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return;
+  let best = null, bd = 34;
+  for (const p of planes.values()) { const s = project(p.body.position.x, p.body.position.y, p.body.position.z); if (s) { const d = Math.hypot(s[0] - e.clientX, s[1] - e.clientY); if (d < bd) { bd = d; best = p; } } }
+  if (best) select(best.hex);
+});
+
+/* ---------- data feeds ---------- */
+function setStatus(cls, text) { const s = $('status'); s.className = cls; $('statusText').textContent = text; }
+async function poll() {
+  let wait = 4000;
+  if (!document.hidden) {
+    try {
+      const url = SAMPLE || `${API}?b=${Math.floor(Date.now() / 2000)}`;
+      const r = await fetch(url);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      ingest(j, Date.now()); failures = 0;
+      if (firstData) { firstData = false; if (!planes.size) toast('No planes around Delhi right now'); }
+    } catch (e) {
+      failures++; wait = Math.min(30000, 4000 * 2 ** failures);
+      console.warn('flights', e);
+    }
+  }
+  setTimeout(poll, wait);
+}
+function statusTick() {
+  if (failures && (!lastData || Date.now() - lastData > 20000)) setStatus('down', 'Live flights unavailable, retrying');
+  else if (!lastData) setStatus('', 'Connecting to live flights…');
+  else { const s = Math.round((Date.now() - lastData) / 1000); setStatus('live', `${planes.size} planes nearby · ${SAMPLE ? 'sample data' : s < 3 ? 'live' : `updated ${s}s ago`}`); }
+}
+setInterval(statusTick, 1000);
+
+const WMO = { 0: 'Clear', 1: 'Mostly clear', 2: 'Partly cloudy', 3: 'Overcast', 45: 'Fog', 48: 'Fog', 51: 'Drizzle', 53: 'Drizzle', 55: 'Drizzle', 61: 'Rain', 63: 'Rain', 65: 'Heavy rain', 80: 'Showers', 81: 'Showers', 82: 'Heavy showers', 95: 'Thunderstorm', 96: 'Thunderstorm', 99: 'Thunderstorm' };
+async function weatherPoll() {
+  try {
+    const r = await fetch('https://api.open-meteo.com/v1/forecast?latitude=28.5665&longitude=77.1031&current=temperature_2m,visibility,pressure_msl,wind_speed_10m,wind_direction_10m,weather_code');
+    const c = (await r.json()).current;
+    Object.assign(weather, { qnh: c.pressure_msl || 1013.25, vis: c.visibility ?? 10000, wind: c.wind_speed_10m || 0, windDir: c.wind_direction_10m || 0, ok: true });
+    let cond = WMO[c.weather_code] || '';
+    if (c.weather_code <= 3 && weather.vis < 5000) cond = weather.vis < 1500 ? 'Smog' : 'Haze';
+    weather.text = `${Math.round(c.temperature_2m)}°C · ${cond}`;
+    weather.sub = `Vis ${(weather.vis / 1000).toFixed(1)} km · wind ${Math.round(weather.wind)} km/h`;
+    for (const g of socks) g.rotation.y = -(weather.windDir + 180) * D2R + Math.PI;
+    clockTick();
+  } catch (e) { console.warn('weather', e); }
+  setTimeout(weatherPoll, 15 * 60000);
+}
+const IST = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' });
+function clockTick() {
+  $('wx').innerHTML = `${esc(IST.format(new Date(now())))} in Delhi${weather.ok ? `<small>${esc(weather.text)}</small><small>${esc(weather.sub)}</small>` : ''}`;
+}
+setInterval(() => { clockTick(); updateSky(); }, 30000);
+
+/* ---------- frame loop ---------- */
+let slow = 0, frames = 0, started = 0;
+function frame(T) {
+  requestAnimationFrame(frame);
+  const dt = Math.min((T - last.t) / 1000, 0.1); last.t = T;
+  stepTween(T);
+  const camDist = camera.position.distanceTo(controls.target);
+  animatePlanes(dt, camDist);
+  if (following && selected && planes.has(selected) && !tween) {
+    const p = planes.get(selected), dx = p.x - controls.target.x, dz = p.z - controls.target.z;
+    controls.target.x += dx; controls.target.z += dz; camera.position.x += dx; camera.position.z += dz;
+  }
+  controls.target.x = clamp(controls.target.x, -9000, 9000); controls.target.z = clamp(controls.target.z, -9000, 9000);
+  if (!tween) controls.update();
+  camera.near = clamp(camDist * 0.02, 1, 50); camera.far = camDist * 12 + 40000; camera.updateProjectionMatrix();
+  scene.fog.near = camDist * (0.9 + weather.vis / 20000); scene.fog.far = camDist * (2.2 + weather.vis / 4000) + 4000;
+
+  // shadows follow the view: crisp up close, wide when zoomed out
+  const half = clamp(camDist * 0.75, 120, 8000), sc = sun.shadow.camera;
+  sun.target.position.copy(controls.target);
+  sun.position.copy(controls.target).addScaledVector(sunDir, half * 2 + 3000);
+  if (sc.right !== half) { sc.left = sc.bottom = -half; sc.right = sc.top = half; sc.far = half * 4 + 7000; sc.updateProjectionMatrix(); sun.shadow.normalBias = half / 600; }
+
+  if (selected && planes.has(selected)) {
+    const p = planes.get(selected), s = p.mesh.scale.x * p.model.L * 0.62;
+    ring.visible = true; ring.position.set(p.x, 0, p.z); ring.scale.setScalar(s);
+    dropLine.visible = p.agl > 20; dropLine.position.set(p.x, 0, p.z); dropLine.scale.set(1, p.agl, 1);
+  }
+  const blur = clamp((camDist - 300) / 6000, 0, 1) * 1.5 + 0.3;
+  tiltH.uniforms.h.value = blur / innerWidth; tiltV.uniforms.v.value = blur / innerHeight;
+  if (useComposer) composer.render(); else renderer.render(scene, camera);
+  updateTags(camDist);
+
+  // drop the expensive bits once if the device can't keep up
+  if (started && T - started > 4000 && useComposer) {
+    frames++; slow += dt > 0.045 ? 1 : 0;
+    if (frames > 120) { if (slow > 60) { useComposer = false; pixelRatio = Math.min(pixelRatio, 1.5); renderer.setPixelRatio(pixelRatio); resize(); } frames = slow = 0; }
+  }
+}
+
+/* ---------- start ---------- */
+async function loadMap() {
+  const r = await fetch('data/del.json');
+  if (!r.ok) throw new Error('map ' + r.status);
+  const total = +r.headers.get('content-length') || 0, reader = r.body.getReader(), chunks = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read(); if (done) break;
+    chunks.push(value); got += value.length;
+    $('bar').firstElementChild.style.width = (total ? Math.min(95, got / total * 95) : Math.min(90, got / 20000)) + '%';
+    $('loadText').textContent = `Loading the airport… ${(got / 1e6).toFixed(1)} MB`;
+  }
+  return JSON.parse(new TextDecoder().decode(await new Blob(chunks).arrayBuffer()));
+}
+(async () => {
+  try {
+    const D = await loadMap();
+    $('loadText').textContent = 'Building runways, terminals and 19,000 buildings…';
+    await new Promise(r => setTimeout(r, 30));
+    buildAirport(D);
+  } catch (e) {
+    console.error(e); $('loadText').textContent = 'The airport map could not load. Refresh to try again.'; return;
+  }
+  updateSky(); clockTick();
+  $('loader').classList.add('gone');
+  camera.position.set(-6000, 24000, 16000); controls.update();
+  const v = VIEWS.all; flyTo(v[0], v[1], v[2], v[3], 2600);
+  requestAnimationFrame(T => { last.t = T; started = T; frame(T); });
+  poll(); weatherPoll();
+})();

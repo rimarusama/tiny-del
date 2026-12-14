@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tiny DEL · live Delhi airport</title>
+<meta name="description" content="A tiny 3D Delhi airport with real planes from live flight data. Watch flights land, taxi to their gates and park.">
+<meta property="og:title" content="Tiny DEL">
+<meta property="og:description" content="A tiny 3D Delhi airport. The planes are real and the flight data is live.">
+<meta name="theme-color" content="#1c1a2e">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js">
+<style>
+:root{--ink:#17151f;--sub:#5d5a6b;--card:rgba(255,253,249,.92);--line:rgba(23,21,31,.1);--acc:#ff6a2b;--live:#18a957;--warn:#e8a317;--safe-t:env(safe-area-inset-top,0px);--safe-b:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#d9d6cc;color:var(--ink);font:15px/1.4 "Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
+canvas{display:block;touch-action:none}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;padding:0}
+button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 6px 24px rgba(20,16,40,.14);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+#app{position:fixed;inset:0}
+#tags{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.tag{position:absolute;left:0;top:0;pointer-events:auto;white-space:nowrap;font-size:11.5px;font-weight:600;padding:3px 7px 3px 6px;border-radius:999px;background:rgba(255,253,249,.88);border:1px solid var(--line);box-shadow:0 2px 8px rgba(0,0,0,.12);display:flex;gap:5px;align-items:center;will-change:transform;cursor:pointer}
+.tag i{width:7px;height:7px;border-radius:50%;background:var(--c,#888);flex:none}
+.tag small{font-weight:500;color:var(--sub);font-size:10.5px}
+.tag.sel{background:var(--ink);color:#fff;border-color:var(--ink)}
+.tag.sel small{color:#cfcbe0}
+.place{position:absolute;left:0;top:0;font-size:12px;font-weight:700;color:#2b2838;text-shadow:0 0 4px #fff,0 0 2px #fff;white-space:nowrap;pointer-events:none}
+
+#hud{position:fixed;left:12px;top:calc(12px + var(--safe-t));padding:12px 14px 11px;max-width:min(330px,calc(100vw - 24px))}
+#hud h1{margin:0;font-size:24px;line-height:1.05;font-weight:700;letter-spacing:-.01em}
+#hud h1 span{color:var(--acc)}
+#hud p{margin:3px 0 0;color:var(--sub);font-size:13px}
+#status{display:flex;align-items:center;gap:7px;margin-top:8px;font-size:13px;font-weight:600}
+#status i{width:8px;height:8px;border-radius:50%;background:var(--warn);flex:none}
+#status.live i{background:var(--live);box-shadow:0 0 0 0 rgba(24,169,87,.5);animation:pulse 2s infinite}
+#status.down i{background:#d64545}
+@keyframes pulse{70%{box-shadow:0 0 0 7px rgba(24,169,87,0)}100%{box-shadow:0 0 0 0 rgba(24,169,87,0)}}
+#wx{position:fixed;right:12px;top:calc(12px + var(--safe-t));padding:8px 12px;font-size:13px;font-weight:600;text-align:right}
+#wx small{display:block;font-weight:500;color:var(--sub);font-size:12px}
+#wx:empty{display:none}
+@media (max-width:640px){#hud{padding:10px 12px 9px}#hud h1{font-size:21px}#hud p{display:none}#wx{left:12px;right:auto;top:calc(92px + var(--safe-t));text-align:left;padding:6px 10px;font-size:12px}#wx small{display:inline;font-size:12px}#wx small::before{content:' · '}#wx small+small{display:none}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="tags"></div>
+
+<header id="hud" class="card">
+  <h1>Tiny <span>DEL</span></h1>
+  <p>Indira Gandhi International, New Delhi</p>
+  <div id="status"><i></i><span id="statusText">Loading the airport…</span></div>
+</header>
+<div id="wx" class="card" aria-live="polite"></div>
+
+<style>
+#dock{position:fixed;left:12px;right:12px;bottom:calc(12px + var(--safe-b));display:flex;gap:8px;align-items:flex-end;justify-content:space-between;pointer-events:none}
+#dock>*{pointer-events:auto}
+#views{display:flex;gap:6px;flex-wrap:wrap;padding:6px}
+.chip{height:44px;padding:0 14px;border-radius:12px;font-weight:600;font-size:14px;display:inline-flex;align-items:center;gap:6px;background:transparent}
+.chip:hover{background:rgba(23,21,31,.06)}
+.chip.on{background:var(--ink);color:#fff}
+.chip.hero{background:var(--acc);color:#fff}
+.chip.hero:hover{background:#f05a1c}
+#credit{position:fixed;right:8px;bottom:calc(4px + var(--safe-b));font-size:10.5px;color:#3d3a48;background:rgba(255,253,249,.72);padding:1px 6px;border-radius:6px;pointer-events:auto}
+#credit a{color:inherit}
+@media (max-width:640px){#views{width:100%;justify-content:space-between;gap:2px;padding:5px}.chip{padding:0 8px;font-size:13px}.chip .lg{display:none}#dock{bottom:calc(22px + var(--safe-b))}#credit{left:8px;right:auto}}
+.chip .sm{display:none}@media (max-width:640px){.chip .sm{display:inline}}
+</style>
+<nav id="dock" aria-label="Views">
+  <div id="views" class="card">
+    <button class="chip hero" id="watch" type="button">Watch a landing</button>
+    <button class="chip" data-view="all" type="button"><span class="lg">Airport</span><span class="sm">All</span></button>
+    <button class="chip" data-view="t3" type="button">T3</button>
+    <button class="chip" data-view="t1" type="button">T1</button>
+    <button class="chip" id="listBtn" type="button" aria-expanded="false" aria-controls="list">Planes <b id="count">0</b></button>
+  </div>
+</nav>
+<div id="credit">© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · flights <a href="https://adsb.fi">adsb.fi</a>, <a href="https://adsb.lol">adsb.lol</a> · weather <a href="https://open-meteo.com">Open-Meteo</a></div>
+
+<style>
+#sheet{position:fixed;left:12px;bottom:calc(84px + var(--safe-b));width:min(380px,calc(100vw - 24px));padding:14px 16px 12px;transform:translateY(12px);opacity:0;pointer-events:none;transition:.2s}
+#sheet.open{transform:none;opacity:1;pointer-events:auto}
+#sheet header{display:flex;align-items:flex-start;gap:10px}
+#sheet h2{margin:0;font-size:26px;line-height:1.05;font-weight:700}
+#sheet .air{color:var(--sub);font-size:14px;margin-top:2px}
+#sheet .x{margin-left:auto;width:36px;height:36px;border-radius:10px;font-size:20px;line-height:1;display:grid;place-items:center;color:var(--sub)}
+#sheet .x:hover{background:rgba(23,21,31,.06)}
+#phase{margin:10px 0 8px;font-weight:600;font-size:15px;display:flex;gap:7px;align-items:center}
+#phase i{width:9px;height:9px;border-radius:3px;background:var(--c,#888)}
+#facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 10px;margin:0}
+#facts dt{font-size:11.5px;color:var(--sub)}
+#facts dd{margin:0 0 4px;font-weight:600;font-size:15px;font-variant-numeric:tabular-nums}
+#sheet .row{display:flex;gap:8px;margin-top:8px}
+#follow{flex:1;height:44px;border-radius:12px;background:var(--ink);color:#fff;font-weight:600}
+#follow.on{background:var(--acc)}
+#sheet .more{height:44px;padding:0 12px;border-radius:12px;border:1px solid var(--line);font-weight:600;display:inline-flex;align-items:center;text-decoration:none;color:inherit;font-size:14px}
+@media (max-width:640px){#sheet{left:12px;bottom:calc(92px + var(--safe-b))}}
+</style>
+<section id="sheet" class="card" aria-live="polite" aria-label="Selected plane">
+  <header>
+    <div><h2 id="callsign"></h2><div class="air" id="airline"></div></div>
+    <button class="x" id="close" type="button" aria-label="Close">×</button>
+  </header>
+  <div id="phase"><i></i><span></span></div>
+  <dl id="facts"></dl>
+  <div class="row">
+    <button id="follow" type="button">Follow this plane</button>
+    <a class="more" id="track" target="_blank" rel="noopener">Track ↗</a>
+  </div>
+</section>
+
+<style>
+#list{position:fixed;right:12px;top:calc(12px + var(--safe-t));bottom:calc(84px + var(--safe-b));width:min(340px,calc(100vw - 24px));display:flex;flex-direction:column;transform:translateX(16px);opacity:0;pointer-events:none;transition:.2s;overflow:hidden}
+#list.open{transform:none;opacity:1;pointer-events:auto}
+#list header{display:flex;align-items:center;padding:12px 10px 8px 16px}
+#list h2{margin:0;font-size:18px}
+#list .x{margin-left:auto;width:36px;height:36px;border-radius:10px;font-size:20px;color:var(--sub)}
+#rows{overflow-y:auto;padding:0 8px 10px}
+#rows h3{font-size:12px;color:var(--sub);font-weight:600;margin:10px 8px 4px}
+#rows button{display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:4px 10px;align-items:center;width:100%;text-align:left;padding:9px 8px;border-radius:10px;min-height:44px}
+#rows button:hover{background:rgba(23,21,31,.06)}
+#rows i{width:9px;height:9px;border-radius:3px;background:var(--c)}
+#rows b{font-size:14.5px}
+#rows span{color:var(--sub);font-size:12.5px;grid-column:2}
+#rows em{font-style:normal;font-size:12.5px;color:var(--sub);grid-row:1/3;grid-column:3;text-align:right;font-variant-numeric:tabular-nums}
+#rows p{color:var(--sub);margin:12px 8px}
+@media (max-width:640px){#list{top:auto;height:62vh}}
+</style>
+<aside id="list" class="card" aria-label="Planes around Delhi">
+  <header><h2>Planes around DEL</h2><button class="x" id="listClose" type="button" aria-label="Close list">×</button></header>
+  <div id="rows"></div>
+</aside>
+
+<style>
+#toast{position:fixed;left:50%;top:calc(88px + var(--safe-t));transform:translate(-50%,-8px);padding:9px 14px;font-weight:600;font-size:14px;opacity:0;transition:.25s;pointer-events:none;max-width:calc(100vw - 24px);text-align:center}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+#loader{position:fixed;inset:0;display:grid;place-items:center;background:#d9d6cc;transition:opacity .6s;z-index:5}
+#loader.gone{opacity:0;pointer-events:none}
+#loader div{text-align:center}
+#loader b{font-size:34px;display:block;line-height:1}
+#loader b span{color:var(--acc)}
+#loader p{color:var(--sub);margin:8px 0 0;font-size:14px}
+#bar{width:180px;height:4px;border-radius:4px;background:rgba(23,21,31,.12);margin:14px auto 0;overflow:hidden}
+#bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+</style>
+<div id="toast" class="card" role="status"></div>
+<div id="loader"><div><b>Tiny <span>DEL</span></b><p id="loadText">Loading the airport…</p><div id="bar"><i></i></div></div></div>
+
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+</script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
