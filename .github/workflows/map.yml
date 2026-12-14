@@ -2,7 +2,7 @@ name: Refresh airport map
 on:
   workflow_dispatch:
   push:
-    paths: ["tools/**", ".github/workflows/map.yml"]
+    paths: ["tools/fetch_osm.py", "tools/build_map.py", ".github/workflows/map.yml"]
   schedule:
     - cron: "17 21 * * 0"  # Mondays 02:47 IST
 permissions:
