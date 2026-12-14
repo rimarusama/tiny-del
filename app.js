@@ -204,6 +204,7 @@ const KIND = [null, ['#93abbd', '#eef1f2'], ['#dfe2e4', '#f1f2ef'], ['#e9e7df', 
 const places = [];
 
 // Runways from OurAirports (end-to-end), snapped onto the OSM centrelines: [ends, lat1, lon1, lat2, lon2, width m, displaced ft at each end]
+const ENDS = []; // landing ends: threshold point, landing direction, metres left to the far end
 const RUNWAYS = [
   ['09', '27', 28.570499, 77.087997, 28.569799, 77.116997, 45, 0, 0],
   ['10', '28', 28.5672, 77.084801, 28.5585, 77.122498, 45, 0, 0],
@@ -278,6 +279,7 @@ function buildAirport(D) {
     const ends = [[e1, 0, 1, d1 * FT], [e2, L, -1, d2 * FT]];
     for (const [name, s0, dir, disp] of ends) {
       const th = s0 + dir * disp, du = [ux * dir, uz * dir];
+      { const [x, z] = at(th, 0); ENDS.push({ name, x, z, ux: du[0], uz: du[1], hdg: Math.atan2(du[0], -du[1]), far: L - disp }); }
       const bars = w >= 60 ? 8 : 6, gap = (w / 2 - 3 - 1.8) / bars;
       for (let j = 0; j < bars; j++) for (const sd of [-1, 1]) { const [cx, cz] = at(th + dir * 21, sd * (1.8 + gap * (j + 0.5))); mark.rect(cx, cz, du[0], du[1], 30, gap * 0.6); }
       for (const [d, n] of [[150, 3], [300, 3], [600, 2], [750, 2], [900, 1]]) for (let j = 0; j < n; j++) for (const sd of [-1, 1]) { const [cx, cz] = at(th + dir * (d + 11), sd * (9 + j * 3.3 + 0.9)); mark.rect(cx, cz, du[0], du[1], 22.5, 1.8); }
@@ -497,6 +499,7 @@ function ingest(j, recv) {
     let p = planes.get(a.h);
     if (!p) { p = makePlane(a, fix); planes.set(a.h, p); }
     if (!ground) p.lastAir = recv;
+    fix.app = approach(fix, recv - p.lastAir < 120000);
     p.fix = fix; p.seen = recv; p.a = a; seenHex.add(a.h);
   }
   for (const [h, p] of planes) if (recv - p.seen > 45000) removePlane(h, p);
@@ -527,15 +530,50 @@ function removePlane(h, p) {
 
 function phase(p) {
   const f = p.fix, kn = f.gs / KT;
+  if (p.sim) return p.sim[3] === 0 ? [p.sim[4] < 120 ? 'Landing' : 'Arriving', '#2f6fdb'] : p.sim[3] === 1 ? ['Landing roll', '#ff6a2b'] : ['Taxiing', '#d99a12'];
   if (f.ground) {
     if (kn < 3) return ['Parked', '#8a8f98'];
     if (kn < 40) return ['Taxiing', '#d99a12'];
-    return now() - p.lastAir < 120000 ? ['Landing roll', '#ff6a2b'] : ['Taking off', '#ff6a2b'];
+    return Date.now() - p.lastAir < 120000 ? ['Landing roll', '#ff6a2b'] : ['Taking off', '#ff6a2b'];
   }
   const d = Math.hypot(p.x, p.z), closing = -(Math.sin(f.trk) * p.x - Math.cos(f.trk) * p.z) > 0;
   if (f.vr < -1.5 && closing) return [d < 9000 && f.agl < 700 ? 'Landing' : 'Arriving', '#2f6fdb'];
   if (f.vr > 1.5 && !closing) return ['Departing', '#18a957'];
   return ['Flying nearby', '#7b61c9'];
+}
+
+/* ---------- landing model ----------
+   Receivers near DEL lose planes low on final, so a plane lined up with a runway is flown down
+   to touchdown and braked along the runway from its last fix instead of freezing in mid-air. */
+const TD = 350, DECEL = 1.7, VTAXI = 9;  // touchdown metres past threshold, braking m/s², rollout exit speed
+function approach(f, justLanded) { // also catches a landing roll that the ground receivers report late
+  if (f.ground ? !justLanded || f.gs < 15 : f.agl > 1000 || f.vr > 1) return null;
+  let best = null;
+  for (const r of ENDS) {
+    const dx = f.x - r.x, dz = f.z - r.z, s = dx * r.ux + dz * r.uz, c = -dx * r.uz + dz * r.ux;
+    if (s < -25000 || s > r.far - 300 || Math.abs(angDiff(f.trk, r.hdg)) > 0.45) continue;
+    if (Math.abs(c) > (f.ground ? 60 : 150 + Math.max(-s, 0) * 0.08) || f.agl > 120 + Math.max(TD - s, 0) * 0.11) continue;
+    if (!best || Math.abs(c) < Math.abs(best.c)) best = { r, s, c };
+  }
+  return best;
+}
+// -> [x, z, agl, 0 airborne | 1 braking | 2 rolled out, seconds to touchdown]
+function landing(f, age) {
+  const { r, s: s0, c: c0 } = f.app, v = f.ground ? f.gs : Math.max(f.gs, 55), s1 = Math.max(s0, TD), tAir = (s1 - s0) / v;
+  let s, agl, st, gs = v;
+  if (age < tAir) { s = s0 + v * age; agl = f.agl * (s1 - s) / (s1 - s0); st = 0; }
+  else {
+    const t = age - tAir, tb = (v - VTAXI) / DECEL, u = Math.min(t, tb);
+    s = Math.min(s1 + v * u - DECEL * u * u / 2 + VTAXI * Math.max(0, t - tb), r.far - 150); agl = 0; st = t < tb ? 1 : 2; gs = v - DECEL * u;
+  }
+  const c = c0 * clamp((s1 - s) / (s1 - s0 || 1), 0, 1);
+  return [r.x + r.ux * s - r.uz * c, r.z + r.uz * s + r.ux * c, agl, st, tAir - age, gs];
+}
+// what to show: simulated values while a landing is being flown, the last fix otherwise
+function shown(p) {
+  const f = p.fix, s = p.sim;
+  if (s) return { ground: s[3] > 0, alt: p.agl / FT + ELEV_FT, gs: s[5], vr: s[3] ? 0 : f.vr };
+  return { ground: f.ground, alt: f.alt, gs: f.gs, vr: f.vr };
 }
 
 function airlineName(p) { return (AIRLINES[p.airline] || [''])[0]; }
@@ -544,24 +582,27 @@ function callsign(a) { return a.f || a.r || a.h.toUpperCase(); }
 
 const last = { t: performance.now() };
 function animatePlanes(dt, camDist) {
-  const T = now(), k = 1 - Math.exp(-dt / 0.35), kh = 1 - Math.exp(-dt / 0.5);
+  const T = Date.now(), k = 1 - Math.exp(-dt / 0.35), kh = 1 - Math.exp(-dt / 0.5);
   const blink = (T % 1300) < 130;
   for (const p of planes.values()) {
-    const f = p.fix, age = clamp((T - f.t) / 1000, 0, f.ground ? 5 : 20);
+    const f = p.fix, age = clamp((T - f.t) / 1000, 0, f.app ? 240 : f.ground ? 5 : 20);
     const moving = f.gs > (f.ground ? 1 : 0);
-    const px = f.x + (moving ? Math.sin(f.trk) * f.gs * age : 0), pz = f.z - (moving ? Math.cos(f.trk) * f.gs * age : 0);
-    const pa = f.ground ? 0 : Math.max(0, f.agl + f.vr * age);
+    let px = f.x + (moving ? Math.sin(f.trk) * f.gs * age : 0), pz = f.z - (moving ? Math.cos(f.trk) * f.gs * age : 0);
+    let pa = f.ground ? 0 : Math.max(0, f.agl + f.vr * age);
+    p.sim = f.app && landing(f, age);
+    if (p.sim) [px, pz, pa] = p.sim;
     if (Math.hypot(px - p.x, pz - p.z) > 2500) { p.x = px; p.z = pz; p.agl = pa; }
     p.x += (px - p.x) * k; p.z += (pz - p.z) * k; p.agl += (pa - p.agl) * k;
-    const want = moving ? f.trk : f.hdg ?? p.yaw, d = angDiff(want, p.yaw) * kh;
+    const want = p.sim ? f.app.r.hdg : moving ? f.trk : f.hdg ?? p.yaw, d = angDiff(want, p.yaw) * kh;
     p.yaw += d; p.turn += (d / Math.max(dt, 1e-3) - p.turn) * kh;
-    const pitchWant = f.ground ? 0 : clamp(Math.atan2(f.vr, Math.max(f.gs, 40)) * 0.8 + (pa < 60 && f.vr < 0 ? 0.05 : 0), -0.2, 0.25);
+    const onGround = f.ground || (p.sim && p.sim[3] > 0);
+    const pitchWant = onGround ? 0 : p.sim ? (pa < 15 ? 0.07 : 0.02) : clamp(Math.atan2(f.vr, Math.max(f.gs, 40)) * 0.8 + (pa < 60 && f.vr < 0 ? 0.05 : 0), -0.2, 0.25);
     p.pitch += (pitchWant - p.pitch) * kh;
-    const boost = f.ground ? clamp(camDist / 2600, 1, 2.2) : clamp(camDist / 1100, 1, 6);
+    const boost = onGround ? clamp(camDist / 2600, 1, 2.2) : clamp(camDist / 1100, 1, 6);
     const sc = p.scale * boost;
     p.mesh.scale.setScalar(sc); p.beacon.scale.setScalar(sc * (1 + nightK)); p.beacon.position.y = 2.2 * p.model.L / 37.6 * sc; p.beacon.visible = blink;
     p.body.position.set(p.x, p.agl + p.model.lift * sc, p.z);
-    p.body.rotation.set(p.pitch, -p.yaw, f.ground ? 0 : clamp(-p.turn * 8, -0.45, 0.45));
+    p.body.rotation.set(p.pitch, -p.yaw, onGround ? 0 : clamp(-p.turn * 8, -0.45, 0.45));
   }
 }
 
@@ -578,7 +619,7 @@ function updateTags(camDist) {
     const show = isSel || !f.ground || f.gs > 1 || showParked;
     const s = show && project(p.body.position.x, p.body.position.y + 12 * p.mesh.scale.x, p.body.position.z);
     if (!s) { if (p.tag.style.display !== 'none') p.tag.style.display = 'none'; continue; }
-    const alt = f.ground ? '' : fmt(f.alt === 'ground' ? 0 : f.alt) + ' ft';
+    const sh = shown(p), alt = sh.ground ? '' : fmt(sh.alt) + ' ft';
     const text = `<i style="--c:${col}"></i>${esc(callsign(p.a))}${alt ? `<small>${alt}</small>` : ''}`;
     if (text !== p.tagText) { p.tag.innerHTML = text; p.tagText = text; p.tag.setAttribute('aria-label', `${callsign(p.a)}, ${ph}`); }
     p.tag.classList.toggle('sel', isSel);
@@ -603,13 +644,13 @@ function select(hex, follow) {
 }
 function showSheet(hex) {
   const p = planes.get(hex); if (!p) return;
-  const a = p.a, f = p.fix, [ph, col] = phase(p);
+  const a = p.a, sh = shown(p), [ph, col] = phase(p);
   $('callsign').textContent = callsign(a);
   $('airline').textContent = [airlineName(p), typeName(a.t)].filter(Boolean).join(' · ');
   $('phase').style.setProperty('--c', col); $('phase').querySelector('span').textContent = ph;
   const facts = [
-    ['Altitude', f.ground ? 'On ground' : fmt(f.alt) + ' ft'], ['Speed', fmt(f.gs / KT) + ' kn'], ['From DEL', (Math.hypot(p.x, p.z) / 1000).toFixed(1) + ' km'],
-    ['Heading', fmt(((p.yaw / D2R) % 360 + 360) % 360) + '°'], ['Climb', f.ground ? '—' : (f.vr > 0 ? '+' : '') + fmt(f.vr / FT * 60) + ' ft/min'], ['Reg', a.r || '—'],
+    ['Altitude', sh.ground ? 'On ground' : fmt(sh.alt) + ' ft'], ['Speed', fmt(sh.gs / KT) + ' kn'], ['From DEL', (Math.hypot(p.x, p.z) / 1000).toFixed(1) + ' km'],
+    ['Heading', fmt(((p.yaw / D2R) % 360 + 360) % 360) + '°'], ['Climb', sh.ground ? '—' : (sh.vr > 0 ? '+' : '') + fmt(sh.vr / FT * 60) + ' ft/min'], ['Reg', a.r || '—'],
   ];
   $('facts').innerHTML = facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('');
   $('track').href = `https://globe.adsb.fi/?icao=${encodeURIComponent(a.h)}`;
@@ -657,8 +698,9 @@ function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add
 $('watch').onclick = () => {
   const ps = [...planes.values()];
   const by = name => ps.filter(p => phase(p)[0] === name).sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z));
-  const pick = by('Landing')[0] || by('Landing roll')[0] || by('Arriving').find(p => p.fix.agl < 2500) || by('Arriving')[0];
-  if (pick) { toggleList(false); select(pick.hex, true); toast(`Following ${callsign(pick.a)} in to land`); return; }
+  const fin = ps.filter(p => p.sim && p.sim[3] === 0).sort((a, b) => (a.sim[4] < 20) - (b.sim[4] < 20) || a.sim[4] - b.sim[4]);
+  const pick = fin[0] || by('Landing roll')[0] || by('Arriving').find(p => p.fix.agl < 2500) || by('Arriving')[0];
+  if (pick) { toggleList(false); select(pick.hex, true); toast(pick.sim && pick.sim[3] === 0 ? `Following ${callsign(pick.a)} to runway ${pick.fix.app.r.name}, touchdown in about ${Math.max(5, Math.round(pick.sim[4] / 5) * 5)}s` : `Following ${callsign(pick.a)} in to land`); return; }
   const alt = by('Taking off')[0] || by('Taxiing')[0] || by('Departing')[0];
   if (alt) { toggleList(false); select(alt.hex, true); toast(`No arrivals right now. Following ${callsign(alt.a)}, ${phase(alt)[0].toLowerCase()}`); return; }
   toast(lastData ? 'Nothing is moving right now. Try again in a minute.' : 'Waiting for live flights…');
@@ -713,9 +755,10 @@ async function poll() {
       console.warn('flights', e);
     }
   }
-  setTimeout(poll, wait);
+  if (!(SAMPLE && lastData)) setTimeout(poll, wait);
 }
 function statusTick() {
+  if (selected && $('sheet').classList.contains('open')) showSheet(selected);
   if (failures && (!lastData || Date.now() - lastData > 20000)) setStatus('down', 'Live flights unavailable, retrying');
   else if (!lastData) setStatus('', 'Connecting to live flights…');
   else { const s = Math.round((Date.now() - lastData) / 1000); setStatus('live', `${planes.size} planes nearby · ${SAMPLE ? 'sample data' : s < 3 ? 'live' : `updated ${s}s ago`}`); }
