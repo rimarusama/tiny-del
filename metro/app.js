@@ -226,7 +226,7 @@ function buildCity(D) {
   const minor = new Flat(), major = new Flat();
   for (const p of D.roads.minor) minor.ribbon(p, 10); for (const p of D.roads.major) major.ribbon(p, 20);
   const mn = minor.mesh(COL.road, -25), mj = major.mesh(COL.major, -24);
-  if (mn) glows.push([mn.material, '#ffb35c', 0.18]); if (mj) glows.push([mj.material, '#ffb35c', 0.35]);
+  if (mn) glows.push([mn.material, '#ffb35c', 0.06]); if (mj) glows.push([mj.material, '#ffb35c', 0.12]); // street lights, kept subtle
   const rw = new Flat(); for (const r of D.runways) rw.poly([r]); rw.mesh(COL.runway, -23);
 
   // buildings along the lines, in tiles so the camera can skip what it can't see
@@ -449,7 +449,7 @@ let trains = [];                // this frame's running trains
 const trainMap = new Map();     // key -> train
 let selTrain = null, selStation = null, mode = 'free'; // free | follow | ride
 const WHITE = new THREE.Color('#fff'), M4 = new THREE.Matrix4(), Q4 = new THREE.Quaternion(), S3 = new THREE.Vector3(), P3 = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
-const tmpPose = {};
+const tmpPose = {}, poseF = {}, poseB = {}, EUL = new THREE.Euler();
 function updateTrains(t, camDist) {
   trains = activeTrips(t); trainMap.clear();
   const boost = mode === 'free' ? clamp(camDist / 2200, 1, 9) : 1, pitch = CAR * boost;
@@ -460,10 +460,12 @@ function updateTrains(t, camDist) {
     tr.s = s; trainMap.set(tr.key, tr);
     const col = LINES[tr.r.line] || '#888';
     for (let i = 0; i < nc; i++) {
-      const p = pose(tr.r, s.d + half - (i + 0.5) * pitch, tmpPose);
+      // place each car between its two ends on the track, so it follows curves and slopes instead of a single point's direction
+      const cd = s.d + half - (i + 0.5) * pitch, f = pose(tr.r, cd + LEN / 2 * boost, poseF), bk = pose(tr.r, cd - LEN / 2 * boost, poseB);
+      const p = tmpPose; p.x = (f.x + bk.x) / 2; p.y = (f.y + bk.y) / 2; p.z = (f.z + bk.z) / 2; p.hdg = Math.atan2(f.x - bk.x, f.z - bk.z);
       if (i === 0) tr.head = { ...p }; if (i === Math.floor(nc / 2)) tr.mid = { ...p };
-      const cab = i === 0 || i === nc - 1;
-      Q4.setFromAxisAngle(Y, p.hdg + (i === nc - 1 && i > 0 ? Math.PI : 0)); S3.set(boost, boost, boost);
+      const cab = i === 0 || i === nc - 1, back = i === nc - 1 && i > 0, slope = Math.atan2(f.y - bk.y, Math.hypot(f.x - bk.x, f.z - bk.z));
+      Q4.setFromEuler(EUL.set(back ? slope : -slope, p.hdg + (back ? Math.PI : 0), 0, 'YXZ')); S3.set(boost, boost, boost);
       if (p.y < 0) {
         if (g >= MAXCARS) continue;
         M4.compose(P3.set(p.x, 1.2, p.z), Q4, S3); ghost.setMatrixAt(g, M4); ghost.setColorAt(g, tmpC.set(col).lerp(WHITE, 0.2)); g++;
@@ -754,7 +756,7 @@ function frame(T) {
 
 /* ---------- start ---------- */
 async function load() {
-  const r = await fetch('/data/metro.json?v=3'); // bump with app.js?v= in index.html when the data format changes
+  const r = await fetch('/data/metro.json?v=4'); // bump with app.js?v= in index.html when the data format changes
   if (!r.ok) throw new Error('map ' + r.status);
   const total = +r.headers.get('content-length') || 0, reader = r.body.getReader(), chunks = [];
   let got = 0;
