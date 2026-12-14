@@ -1,47 +1,54 @@
-=== GET https://api.adsb.lol/v2/point/28.5562/77.1000/25
+=== GET https://adsb.lol/re-api/?circle=28.5562,77.1000,40
+HTTP/2 403 
+content-type: text/plain; charset=utf-8
+access blocked
+
+This network is blocked from adsb.lol because it was used for automated
+scraping or other abusive traffic.
+
+This host is for people loading the map. Automated clients belong on the keyed
+API; request a key at https://www.adsb.lol/request
+
+If you believe it is a mistake, write to info@adsb.lol and mention the
+address you are connecting from.
+reference: br1.rdc_4wayEMoZyEpQbJfVpUS_HN
+=== GET https://globe.adsb.fi/re-api/?circle=28.5562,77.1000,40
+HTTP/2 403 
+content-type: text/html; charset=UTF-8
+x-content-type-options: nosniff
+<!DOCTYPE html><html lang="en-US"><head><title>Just a moment...</title><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=Edge"><meta name="robots" content="noindex,nofollow"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="content-security-policy" content="default-src &#39;none&#39;; script-src &#39
+=== GET https://api.adsb.lol/v2/lat/28.5562/lon/77.1000/dist/25
 HTTP/2 200 
 content-type: application/json
 {"ac":[
-{"hex":"80139e","type":"adsb_icao","flight":"AIC1KN  ","r":"VT-TNR","t":"A20N","alt_baro":36000,"alt_geom":36975,"gs":401.4,"ias":257,"tas":458,"mach":0.776,"wd":281,"ws":145,"oat":-44,"tat":-16,"track":204.59,"track_rate":-0.03,"roll":0.00,"mag_heading":221.31,"true_heading":222.64,"baro_rate":64,"geom_rate":64,"squawk":"0570","emergency":"none","category":"A3","nav_qnh":1013.6,"nav_altitude_mcp":36000,"nav_heading":0.00,"lat":28.484070,"lon":76.852851,"nic":8,"rc":186,"seen_pos":0.325,"version":2,"nic_baro":1,"nac_p":9,"nac_v":1,"sil":3,"sil_type":"perhour","gva":2,"sda":2,"alert":0,"spi":0,"mlat":[],"tisb":[],"messages":10150,"seen":0.1,"rssi":-17.9,"dst":13.713,"dir":251.7},
-{"hex":"801826","type":"adsb_icao","flight":"SDG186  ","r":"VT-GSO","t":"E75S","alt_baro":10975,"alt_geom":11050,"gs":245.3,"ias":226,"tas":268,"mach":0.416,"wd":310,"ws":25,"oat":0,"tat":10,"track":266.96,"track_rate":-0.22,"roll":-3.34,"mag_heading":270.70,"true_heading":272.09,"baro_rate":3008,"geom_rate":3008,"squawk":"0553","emergency":"none","category":"A3","nav_qnh":1013.6,"nav_altitude_mcp":15008,"nav_altitude_fms":15008,"nav_modes":["autopilot","vnav","tcas"],"lat":28.940140,"lon":77.203252,"nic":8,"rc":186,"seen_pos":4.499,"version":2,"nic_baro":1,"nac_p":10,"nac_v":2,"sil":3,"sil_type":"perhour","gva":2,"sda":2,"alert":0,"spi":0,"mlat":[],"tisb":[],"messages":150,"seen":3.0,"rssi":-24.1,"dst":23.706,"dir":13.2}
-]
-,"msg": "No error"
-,"now": 1797245004501
-,"total": 2
-,"ctime": 1797245004501
-,"ptime": 0
-}
+{"hex":"8015ad","type":"adsb_icao","flight":"IGO311P ","r":"VT-IBK","t":"A21N","alt_baro":11475,"alt_geom":11575,"gs":304.6,"ias":253,"tas":302,"mach":0.468,"oat":1,"tat":13,"track":208.00,"track_rate":-0.03,"roll":0.00,"mag_heading":212.52,"true_heading":213.84,"baro_rate":1664,"geom_rate":1760,"squawk":"3417","category":"A3","nav_qnh":1012.8,"nav_altitude_mcp":14016,"lat":28.363999,"lon"
+=== GET https://api.codetabs.com/v1/proxy/?quest=https://opendata.adsb.fi/api/v2/lat/28.5562/lon/77.1000/dist/25
+HTTP/2 521 
+content-type: text/plain; charset=UTF-8
+error code: 521
 
-=== GET https://api.airplanes.live/v2/point/28.5562/77.1000/25
-HTTP/2 403 
-content-type: text/plain; charset=utf-8
-access-control-allow-origin: *
-access-control-allow-methods: GET,OPTIONS
-access-control-max-age: 86400
-access-control-expose-headers: X-Credit-Limit,X-Credit-Remaining,X-Credit-Used,X-Credit-Reset
-access-control-allow-headers: X-API-Key
-{"message":"Missing or invalid API key"}
+=== GET https://api.allorigins.win/raw?url=https%3A%2F%2Fopendata.adsb.fi%2Fapi%2Fv2%2Flat%2F28.5562%2Flon%2F77.1000%2Fdist%2F25
+HTTP/2 522 
+content-type: text/plain; charset=UTF-8
+error code: 522
 
-=== GET https://opendata.adsb.fi/api/v2/lat/28.5562/lon/77.1000/dist/25
-HTTP/2 200 
+=== GET https://corsproxy.io/?url=https%3A%2F%2Fopendata.adsb.fi%2Fapi%2Fv2%2Flat%2F28.5562%2Flon%2F77.1000%2Fdist%2F25
+HTTP/2 401 
 content-type: application/json
+access-control-allow-origin: *
 x-content-type-options: nosniff
-{"now": 1797245004.002
-,"aircraft":[
-{"hex":"80139e","type":"adsb_icao","flight":"AIC1KN  ","r":"VT-TNR","t":"A20N","desc":"AIRBUS A-320neo","alt_baro":36000,"alt_geom":36975,"gs":401.4,"ias":257,"tas":458,"mach":0.776,"wd":281,"ws":146,"oat":-44,"tat":-16,"track":204.59,"track_rate":-0.03,"roll":0.00,"mag_heading":221.31,"true_heading":222.64,"baro_rate":64,"geom_rate":64,"squawk":"0570","emergency":"none","category":"A3","nav_qnh":1013.6,"nav_altitude_mcp":36000,"nav_heading":0.00,"lat":28.484802,"lon":76.853243,"nic":8,"rc":186,"seen_pos":0.152,"version":2,"nic_baro":1,"nac_p":9,"nac_v":1,"sil":3,"sil_type":"perhour","gva":2,"sda":2,"alert":0,"spi":0,"mlat":[],"tisb":[],"messages":8691,"seen":0.2,"rssi":-13.4,"dst":13.679,"dir":251.8},
-{"hex":"8015c5","type":"adsb_icao","flight":"AIC6NZ  ","r":"VT-TVJ","t":"A21N","desc":"AIRBUS A-321neo","alt_baro":9500,"alt_geom":9550,"gs":298.2,"ias":251,"tas":292,"mach":0.452,"wd":318,"ws":21,"oat":2,"tat":13,"track":209.32,"track_rate":0.03,"roll":0.70,"mag_heading":212.17,"true_heading":213.45,"baro_rate":1984,"geom_rate":1984,"squawk":"0512","emergency":"none","category":"A3","nav_qnh":1012.8,"nav_altitude_mcp":12000,"lat":28.225342,"lon":76.892571,"nic":8,"rc":186,"seen_pos":0.520,"version":2,"nic_baro":1,"nac_p":10,"nac_v":1,"sil":3,"sil_type":"perhour","gva":2,"sda":3,"alert":0,"spi":0,"mlat":[],"tisb":[],"messages":1926,"seen":0.1,"rssi":-6.8,"dst":22.694,"dir":208.9},
-{"hex":"8017f2","type":"adsb_icao","flight":"IGO6076 ","r":"VT-NCT","t":"A21N","desc":"AIRBUS A-321neo","alt_baro":7800,"alt_geom":7800,"gs":267.3,"ias":250,"tas":280,"mach":0.432,"wd":314,"ws":16,"oat":4,"tat":14,"track":284.30,"track_rate":0.00,"roll":-0.18,"mag_heading":284.77,"true_heading":286.12,"baro_rate":1600,"geom_rate":1568,"squawk":"3416","emergency":"none","category":"A3","nav_qnh":1012.8,"nav_altitude_mcp":8992,"lat":28.608957,"lon":76.903651,"nic":8,"rc":186,"seen_pos":0.800,"version":2,"nic_baro":1,"nac_p":10,"nac_v":2,"sil":3,"sil_type":"perhour","gva":2,"sda":3,"alert":0,"spi":0,"mlat":[],"tisb":[],"messages":834,"seen":0.4,"rssi":-7.1,"dst":10.805,"dir":287.1},
-{"hex":"80196f","type":"adsb_icao","flight":"IGO1081 ","r":"VT-NOX","t":"A21N","desc":"AIRBUS A-321neo","alt_baro":6475,"alt_geom":6450,"gs":290.9,"ias":249,"tas":274,"mach":0.420,"wd":347,"ws":18,"oat":7,"tat":17,"track":186.51,"track_rate":0.03,"roll":0.18,"mag_heading":186.68,"true_heading":187.98,"baro_rate":1024,"geom_rate":1024,"squawk":"0557","emergency":"none","
-=== GET https://opensky-network.org/api/states/all?lamin=28.3&lomin=76.8&lamax=28.8&lomax=77.4
-HTTP/1.1 200 
-Content-Type: application/json
-Vary: Access-Control-Request-Method
-Vary: Access-Control-Request-Headers
-Access-Control-Allow-Origin: https://opensky-network.org
-X-Content-Type-Options: nosniff
-{"time":1797245002,"states":[["801759","IGO29RA ","India",1797244873,1797244991,77.0883,28.562,205.74,true,1.03,36.56,null,null,null,"3744",false,0],["80175e","VTALY   ","India",1797245002,1797245002,77.2571,28.5016,1104.9,false,96.4,315.65,-6.18,null,1082.04,"2323",false,0],["8015ad","IGO311P ","India",1797245002,1797245002,77.0552,28.5736,640.08,false,100.71,285.1,8.45,null,609.6,"3417",false,0],["8015e4","IGO38FC ","India",1797245000,1797245000,77.152,28.5691,411.48,false,65.87,271.34,-3.58,null,388.62,"2767",false,0],["80196f","IGO1081 ","India",1797245001,1797245001,76.9899,28.3587,1958.34,false,149.7,186.71,5.2,null,1950.72,"0557",false,0],["8017f2","IGO6076 ","India",1797245001,1797245002,76.9057,28.6085,2362.2,false,137.5,284.3,8.13,null,2362.2,"3416",false,0],["800796","VUAUI   ","India",1797244904,1797244904,77.3525,28.7078,null,false,12.86,270,null,null,null,"6227",false,0],["800735","AIC2AL  ","India",1797244999,1797245001,76.9958,28.4898,1318.26,false,142.17,188.95,10.4,null,1295.4,"0527",false,0],["89672a","ETD215  ","United Arab Emirates",1797244971,1797244971,77.0839,28.5608,null,true,0.9,326.25,null,null,null,"0517",false,0],["80139e","AIC1KN  ","India",1797245001,1797245001,76.8554,28.489,10972.8,false,206.49,204.59,0.33,null,11269.98,"0570",false,0]]}
-=== OPTIONS https://api.adsb.lol/api/0/routeset
-HTTP/2 201 
-=== POST https://api.adsb.lol/api/0/routeset
-HTTP/2 201 
+{"error":"A valid API key is required. Get one at https://console.corsproxy.io/"}
+=== GET https://api.cors.lol/?url=https://opendata.adsb.fi/api/v2/lat/28.5562/lon/77.1000/dist/25
+HTTP/2 401 
+access-control-allow-headers: Origin, Content-Type, Accept, Authorization, X-API-Key, X-Cors-Api-Key, X-Cors-Headers, X-Cors-Cache, X-Cors-Format, X-Cors-Extract, X-Cors-Callback, X-Cors-Iframe, X-Cors-Stream, X-Cors-Image-Width, X-Cors-Image-Height, X-Cors-Image-Fit, X-Cors-Image-Format, X-Cors-Image-Quality
+access-control-allow-origin: https://rimarusama.github.io
+access-control-expose-headers: X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, X-Cors-Proxy, X-Cors-Cache, X-Cors-Cache-TTL, X-Cors-Set-Cookie, X-Cors-Region, Content-Type, Content-Length, ETag, Last-Modified
+content-type: application/json
+{"error":"api_key_required","message":"API key is required. Register at https://cors.lol/register to get a free API key."}
 
+=== GET https://api.open-meteo.com/v1/forecast?latitude=28.56&longitude=77.1&current=pressure_msl,visibility,cloud_cover,is_day
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+access-control-allow-origin: *
+access-control-allow-headers: accept, authorization, content-type, origin, x-requested-with, user-agent, access-control-allow-origin, range, if-match, if-unmodified-since
+{"latitude":28.576448,"longitude":77.08428,"generationtime_ms":0.12731552124023438,"utc_offset_seconds":0,"timezone":"GMT","timezone_abbreviation":"GMT","elevation":225.0,"current_units":{"time":"iso8601","interval":"seconds","pressure_msl":"hPa","visibility":"m","cloud_cover":"%","is_day":""},"current":{"time":"2026-12-14T10:45","interval":900,"pressure_msl":1015.0,"visibility":8900.00,"cloud_cov
