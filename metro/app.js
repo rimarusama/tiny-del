@@ -754,7 +754,7 @@ function frame(T) {
 
 /* ---------- start ---------- */
 async function load() {
-  const r = await fetch('/data/metro.json');
+  const r = await fetch('/data/metro.json?v=3'); // bump with app.js?v= in index.html when the data format changes
   if (!r.ok) throw new Error('map ' + r.status);
   const total = +r.headers.get('content-length') || 0, reader = r.body.getReader(), chunks = [];
   let got = 0;
