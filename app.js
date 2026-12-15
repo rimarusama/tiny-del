@@ -1175,7 +1175,7 @@ const routes = new Map(); // callsign -> text, looked up once
 async function routeFor(p) {
   const cs = (p.a.f || '').trim(), set = t => { if (selected === p.hex && $('route')) $('route').textContent = t; };
   if (!cs || SAMPLE) return set('—');
-  if (!routes.has(cs)) routes.set(cs, fetch(`/api/route?cs=${encodeURIComponent(cs)}&lat=${p.a.lat}&lon=${p.a.lon}`).then(r => r.json()).then(j =>
+  if (!routes.has(cs)) routes.set(cs, fetch(`/api/route?cs=${encodeURIComponent(cs)}`).then(r => r.json()).then(j =>
     j.airports?.length >= 2 ? j.airports.map(a => `${a.city || a.name} (${a.iata})`).join(' → ') : 'Not known').catch(() => 'Not known'));
   const t = await routes.get(cs); routes.set(cs, t); set(t);
 }
