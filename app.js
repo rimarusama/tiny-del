@@ -218,6 +218,7 @@ function paint(g, color) { // non-indexed geometry with one vertex colour
 /* ---------- the airport ---------- */
 const COL = { base: '#c9c7b0', urban: '#e4e0d6', grass: '#aebf8c', park: '#9cb87c', wood: '#7f9f66', water: '#86bccf', parking: '#d4d3cd',
   field: '#b7c792', apron: '#dedfdc', taxi: '#62666c', runway: '#404349', stop: '#7c7e81', road: '#a8a59e', major: '#94959a', rail: '#978c80', mark: '#f6f6f2', yellow: '#e9c440' };
+const roofMat = new THREE.MeshLambertMaterial({ vertexColors: true }), cityRoofMat = new THREE.MeshLambertMaterial({ vertexColors: true }); // maps set once the textures exist
 const bldMat = new THREE.MeshLambertMaterial({ vertexColors: true }), cityMat = new THREE.MeshLambertMaterial({ vertexColors: true }), bridgeMat = new THREE.MeshLambertMaterial({ vertexColors: true });
 const nightMats = [], glows = [[cityMat, '#ffd6a0', 1.0], [bldMat, '#dfe8ff', 0.85]]; // materials that light up after dark (through their window maps)
 const glow = (mesh, c, k) => mesh && glows.push([mesh.material, c, k]);
@@ -288,7 +289,7 @@ function buildAirport(D) {
   const wood = layer(D.areas.wood, COL.wood, -26, true);
   layer(D.areas.parking, COL.parking, -25);
   const water = new Flat(); for (const r of D.areas.water || []) water.poly(r); for (const d of D.drains) water.ribbon(d.p, d.w); water.mesh(COL.water, -24);
-  layer(D.aerodrome.map(r => [r]), COL.field, -23);
+  layer(D.aerodrome.map(r => [r]), COL.field, -23, false, fieldTex, 200);
   const minor = new Flat(), major = new Flat();
   for (const [k, list] of Object.entries(D.roads)) if (k !== '_w') for (const p of list) (D.roads._w[k] >= 11 ? major : minor).ribbon(p, D.roads._w[k]);
   glow(minor.mesh(COL.road, -22), '#ffb35c', 0.12); glow(major.mesh(COL.major, -21), '#ffb35c', 0.35);
@@ -362,7 +363,7 @@ function buildAirport(D) {
     const h = b[0], kind = b[1], pts = pairs(b.slice(2));
     if (pts.length < 3) continue;
     const key = (kind ? 'a' : 'c') + Math.floor(pts[0][0] / 1400) + ',' + Math.floor(pts[0][1] / 1400);
-    let T = tiles.get(key); if (!T) tiles.set(key, T = { p: [], n: [], c: [], i: [], u: [], city: !kind });
+    let T = tiles.get(key); if (!T) tiles.set(key, T = { p: [], n: [], c: [], i: [], ri: [], u: [], city: !kind });
     const wall = kind ? KIND[kind][0] : CITY[Math.abs(Math.round(pts[0][0] * 7 + pts[0][1] * 13)) % CITY.length];
     const roof = kind ? KIND[kind][1] : wall;
     addBuilding(T, pts, h, wall, roof, !kind);
@@ -379,8 +380,8 @@ function buildAirport(D) {
     g.setAttribute('position', new THREE.Float32BufferAttribute(T.p, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(T.n, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(T.c, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(T.u, 2));
-    g.setIndex(T.i); g.computeBoundingSphere();
-    const m = new THREE.Mesh(g, T.city ? cityMat : bldMat); m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = false; scene.add(m);
+    g.setIndex([...T.i, ...T.ri]); g.addGroup(0, T.i.length, 0); g.addGroup(T.i.length, T.ri.length, 1); g.computeBoundingSphere(); // walls, then roofs
+    const m = new THREE.Mesh(g, T.city ? [cityMat, cityRoofMat] : [bldMat, roofMat]); m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = false; scene.add(m);
   }
 
   // jet bridges
@@ -437,7 +438,8 @@ function addBuilding(T, pts, h, wall, roof, city, y0 = 0, plain = false) {
     const [ax, az] = pts[k], [bx, bz] = pts[(k + 1) % pts.length], l = Math.hypot(bx - ax, bz - az) || 1, nx = (bz - az) / l, nz = -(bx - ax) / l;
     const b = T.p.length / 3;
     T.p.push(ax, y0, az, bx, y0, bz, bx, h, bz, ax, h, az);
-    for (let j = 0; j < 4; j++) { T.n.push(nx, 0, nz); T.c.push(wr, wg, wb); }
+    const ao = y0 ? 0.86 : 0.66; // darker at the foot of the wall: cheap ambient occlusion
+    for (let j = 0; j < 4; j++) { T.n.push(nx, 0, nz); j < 2 ? T.c.push(wr * ao, wg * ao, wb * ao) : T.c.push(wr, wg, wb); }
     const u0 = Math.round(acc / 3.6) * 3.6 / WIN_U, u1 = u0 + Math.max(1, Math.round(l / 3.6)) * 3.6 / WIN_U; // whole windows per wall
     if (plain) T.u.push(0.004, 0.004, 0.004, 0.004, 0.004, 0.004, 0.004, 0.004);
     else T.u.push(u0, 0.004, u1, 0.004, u1, h / WIN_V, u0, h / WIN_V);
@@ -445,11 +447,11 @@ function addBuilding(T, pts, h, wall, roof, city, y0 = 0, plain = false) {
     T.i.push(b, b + 2, b + 1, b, b + 3, b + 2);
   }
   const b = T.p.length / 3;
-  for (const [x, z] of pts) { T.p.push(x, h, z); T.n.push(0, 1, 0); T.c.push(cr.r, cr.g, cr.b); T.u.push(0.004, 0.004); }
+  for (const [x, z] of pts) { T.p.push(x, h, z); T.n.push(0, 1, 0); T.c.push(cr.r, cr.g, cr.b); T.u.push(x / 24, z / 24); }
   for (const t of THREE.ShapeUtils.triangulateShape(pts.map(p => V2(p[0], p[1])), [])) {
     let [i, j, k] = t; const a = pts[i], q = pts[j], c = pts[k];
     if ((q[1] - a[1]) * (c[0] - a[0]) - (q[0] - a[0]) * (c[1] - a[1]) < 0) [j, k] = [k, j];
-    T.i.push(b + i, b + j, b + k);
+    T.ri.push(b + i, b + j, b + k);
   }
 }
 
@@ -481,6 +483,28 @@ const asphaltTex = canvasTex(256, (x, n) => {
   x.fillStyle = '#ededed'; x.fillRect(0, 0, n, n);
   for (let i = 0; i < 90; i++) { const v = 200 + Math.floor(rnd() * 55); x.fillStyle = `rgba(${v},${v},${v},0.22)`; x.fillRect(rnd() * n, 0, 1 + rnd() * 5, n); }
   speckle(x, n, 34);
+});
+// airport roofs: standing-seam metal, a seam every 0.75 m, panels a touch uneven (24 m to a tile)
+roofMat.map = canvasTex(512, (x, n) => {
+  x.fillStyle = '#f2f2f0'; x.fillRect(0, 0, n, n);
+  for (let i = 0; i < 32; i++) { const v = 228 + Math.floor(rnd() * 22); x.fillStyle = `rgb(${v},${v},${v + 2})`; x.fillRect(i * n / 32, 0, n / 32, n); }
+  x.fillStyle = 'rgba(120,124,130,0.55)'; for (let i = 0; i < 32; i++) x.fillRect(i * n / 32, 0, 2, n);
+  x.fillStyle = 'rgba(255,255,255,0.6)'; for (let i = 0; i < 32; i++) x.fillRect(i * n / 32 + 2, 0, 1, n);
+  speckle(x, n, 10);
+});
+// city roofs: cast concrete with damp stains and patched squares
+cityRoofMat.map = canvasTex(512, (x, n) => {
+  x.fillStyle = '#efede8'; x.fillRect(0, 0, n, n);
+  for (let i = 0; i < 260; i++) { const v = 190 + Math.floor(rnd() * 60), r = 4 + rnd() * 40, cx = rnd() * n, cy = rnd() * n;
+    const g = x.createRadialGradient(cx, cy, 0, cx, cy, r); g.addColorStop(0, `rgba(${v},${v - 4},${v - 10},0.35)`); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(cx - r, cy - r, 2 * r, 2 * r); }
+  x.strokeStyle = 'rgba(130,125,118,0.35)'; for (let i = 0; i < 40; i++) x.strokeRect(rnd() * n, rnd() * n, 20 + rnd() * 60, 20 + rnd() * 60);
+  speckle(x, n, 26);
+});
+// the airfield's grass: mowing stripes over the usual mottling
+const fieldTex = canvasTex(512, (x, n) => {
+  x.drawImage(groundTex.image, 0, 0, n, n);
+  for (let i = 0; i < 8; i++) { x.fillStyle = i % 2 ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.05)'; x.fillRect(0, i * n / 8, n, n / 8); }
+  speckle(x, n, 16);
 });
 // concrete aprons: 7.5 m panels with joints
 const concreteTex = canvasTex(256, (x, n) => {
