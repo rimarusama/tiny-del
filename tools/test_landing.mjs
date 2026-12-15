@@ -44,3 +44,19 @@ console.log('landing model ok');
   assert.ok(Math.abs(at09[0] - 28.5705) < 0.003 && Math.abs(at09[1] - 77.088) < 0.003, 'runway 09 begins at the west end: ' + at09);
   console.log('osm runways ok');
 }
+
+// smoothing: after a correction the plane must never slide backwards or jump
+{
+  const a = src.indexOf('    if (f !== p.lastFix'), b = src.indexOf('p.agl = Math.max(0, pa + o[2]);') + 31;
+  const step = new Function('p', 'f', 'px', 'pz', 'pa', 'dt', src.slice(a, b));
+  const p = { x: 0, z: 0, agl: 100 }, gs = 70; let f = { gs }, t = 0, prev = 0, maxJump = 0;
+  for (let i = 0; i < 600; i++, t += 1 / 60) {
+    if (i === 120) f = { gs }; // a new fix says it was really 150 m further back
+    const x = gs * t - (i >= 120 ? 150 : 0);
+    step(p, f, x, 0, 100, 1 / 60);
+    assert.ok(p.x >= prev - 1e-9, 'went backwards at frame ' + i); maxJump = Math.max(maxJump, p.x - prev); prev = p.x;
+  }
+  assert.ok(maxJump < gs / 60 * 1.01 + 1e-6, 'jumped ' + maxJump);
+  assert.ok(Math.abs(p.x - (gs * t - 150)) < 1, 'caught up with the new fix');
+  console.log('smoothing ok');
+}

@@ -907,6 +907,7 @@ function ingest(j, recv) {
     const fix = { t: recv - lag - (a.seen || 0) * 1000, x, z, agl, gs, trk: (a.trk ?? a.hdg ?? 0) * D2R, hdg: a.hdg != null ? a.hdg * D2R : null, vr: (a.vr || 0) * FT / 60, ground, alt: a.alt };
     let p = planes.get(a.h);
     if (!p) { p = makePlane(a, fix); planes.set(a.h, p); }
+    else if (fix.t <= p.fix.t) { p.seen = recv; seenHex.add(a.h); continue; } // an older position than we have (the feeds disagree): ignore it, or the plane jumps back
     if (!ground) p.lastAir = recv;
     fix.app = approach(fix, recv - p.lastAir < 120000);
     p.fix = fix; p.seen = recv; p.a = a; seenHex.add(a.h);
@@ -996,7 +997,7 @@ function callsign(a) { return a.f || a.r || a.h.toUpperCase(); }
 
 const last = { t: performance.now() };
 function animatePlanes(dt, camDist) {
-  const T = Date.now(), k = 1 - Math.exp(-dt / 0.35), kh = 1 - Math.exp(-dt / 0.5);
+  const T = Date.now(), kh = 1 - Math.exp(-dt / 0.5);
   const blink = (T % 1300) < 130;
   for (const p of planes.values()) {
     const f = p.fix, age = clamp((T - f.t) / 1000, 0, f.app ? 240 : f.ground ? 5 : 20);
@@ -1005,9 +1006,19 @@ function animatePlanes(dt, camDist) {
     let pa = f.ground ? 0 : Math.max(0, f.agl + f.vr * age);
     p.sim = f.app && landing(f, age);
     if (p.sim) [px, pz, pa] = p.sim;
-    if (Math.hypot(px - p.x, pz - p.z) > 2500) { p.x = px; p.z = pz; p.agl = pa; }
-    p.x += (px - p.x) * k; p.z += (pz - p.z) * k; p.agl += (pa - p.agl) * k;
-    const want = p.sim ? f.app.r.hdg : moving ? f.trk : f.hdg ?? p.yaw, d = angDiff(want, p.yaw) * kh;
+    // a new fix (or the landing model taking over) moves the target: keep the plane where it is and fold the difference
+    // into an offset that drains away smoothly, never faster than the plane itself moves, so it never twitches or slides backwards
+    if (f !== p.lastFix || !!p.sim !== p.lastSim) {
+      const v = p.v || [0, 0, 0]; // carry this frame's motion through the switch
+      p.lastFix = f; p.lastSim = !!p.sim;
+      p.off = Math.hypot(px - p.x, pz - p.z) > 2500 ? [0, 0, 0] : [p.x + v[0] * dt - px, p.z + v[1] * dt - pz, p.agl + v[2] * dt - pa];
+    } else if (p.tgt) p.v = [(px - p.tgt[0]) / dt, (pz - p.tgt[1]) / dt, (pa - p.tgt[2]) / dt];
+    p.tgt = [px, pz, pa];
+    const o = p.off, drain = 1 - Math.exp(-dt / 1.6), lim = Math.max(f.gs * 0.5, 6) * dt, h = Math.hypot(o[0], o[1]) * drain;
+    const cut = h > lim ? lim / h : 1;
+    o[0] -= o[0] * drain * cut; o[1] -= o[1] * drain * cut; o[2] -= o[2] * drain;
+    p.x = px + o[0]; p.z = pz + o[1]; p.agl = Math.max(0, pa + o[2]);
+    const want = p.sim ? f.app.r.hdg : moving && (!f.ground || f.gs > 3) ? f.trk : f.hdg ?? p.yaw, d = angDiff(want, p.yaw) * kh;
     p.yaw += d; p.turn += (d / Math.max(dt, 1e-3) - p.turn) * kh;
     const onGround = f.ground || (p.sim && p.sim[3] > 0);
     const pitchWant = onGround ? 0 : p.sim ? (pa < 15 ? 0.07 : 0.02) : clamp(Math.atan2(f.vr, Math.max(f.gs, 40)) * 0.8 + (pa < 60 && f.vr < 0 ? 0.05 : 0), -0.2, 0.25);
