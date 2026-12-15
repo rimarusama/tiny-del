@@ -12,6 +12,7 @@ export default async function handler(req) {
       method: 'POST', headers: { 'content-type': 'application/json', 'user-agent': 'udaan (github.com/rimarusama/tiny-del)' },
       body: JSON.stringify({ planes: [{ callsign: cs, lat, lng: lon }] }), signal: AbortSignal.timeout(5000),
     });
+    if (q.has('debug')) return json({ status: r.status, body: (await r.text()).slice(0, 1500) }, 200);
     if (!r.ok) return json({ route: null }, 200);
     const [x] = await r.json();
     if (!x || !x.airports || x.plausible === false) return json({ route: null }, 200);
