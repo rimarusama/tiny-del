@@ -243,6 +243,7 @@ function osmRunways(D) {
   for (const [ref, { w, pts }] of by) {
     let a = pts[0], b = pts[0], best = -1; // the two points furthest apart are the runway's ends
     for (const p of pts) for (const q of pts) { const d = (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2; if (d > best) { best = d; a = p; b = q; } }
+    if (best < 1200 ** 2) continue; // stray or mislabelled pieces, not a runway
     let [n1, n2] = ref.split('/').map(t => t.trim());
     const hdg = (Math.atan2(b[0] - a[0], -(b[1] - a[1])) / D2R + 360) % 360; // landing from a towards b
     if (Math.abs(angDiff(parseInt(n1) * 10 * D2R, hdg * D2R)) > Math.PI / 2) [n1, n2] = [n2, n1];
