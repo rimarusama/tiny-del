@@ -51,6 +51,20 @@ composer.addPass(bloom);
 const tiltH = new ShaderPass(HorizontalTiltShiftShader), tiltV = new ShaderPass(VerticalTiltShiftShader);
 tiltH.uniforms.r.value = tiltV.uniforms.r.value = 0.5;
 composer.addPass(tiltH); composer.addPass(tiltV); composer.addPass(new OutputPass());
+const grain = new ShaderPass({ // a light film grain, a touch more contrast and a soft vignette, after colour conversion
+  uniforms: { tDiffuse: { value: null }, t: { value: 0 }, amt: { value: 0.045 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float t, amt; varying vec2 vUv;
+    float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    void main(){
+      vec3 c = texture2D(tDiffuse, vUv).rgb;
+      c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, 1.06); // a little richer
+      c = (c - 0.5) * 1.05 + 0.5;
+      vec2 q = vUv - 0.5; c *= 1.0 - dot(q, q) * 0.35;
+      c += (h(gl_FragCoord.xy + fract(t) * 97.0) - 0.5) * amt;
+      gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+    }` });
+composer.addPass(grain);
 let useComposer = true;
 function resize() {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
@@ -197,8 +211,8 @@ function paint(g, color) { // non-indexed geometry with one vertex colour
 }
 
 /* ---------- the airport ---------- */
-const COL = { base: '#cfcaa9', urban: '#e2dbc9', grass: '#b4c48a', park: '#a2bd78', wood: '#84a664', water: '#8cc0d2', parking: '#d6d2c6',
-  field: '#bccb8f', apron: '#dcddd8', taxi: '#6d7075', runway: '#4c4f54', stop: '#7c7e81', road: '#a8a59e', major: '#94959a', rail: '#978c80', mark: '#f6f6f2', yellow: '#e9c440' };
+const COL = { base: '#c9c7b0', urban: '#e4e0d6', grass: '#aebf8c', park: '#9cb87c', wood: '#7f9f66', water: '#86bccf', parking: '#d4d3cd',
+  field: '#b7c792', apron: '#dedfdc', taxi: '#62666c', runway: '#404349', stop: '#7c7e81', road: '#a8a59e', major: '#94959a', rail: '#978c80', mark: '#f6f6f2', yellow: '#e9c440' };
 const bldMat = new THREE.MeshLambertMaterial({ vertexColors: true }), cityMat = new THREE.MeshLambertMaterial({ vertexColors: true }), bridgeMat = new THREE.MeshLambertMaterial({ vertexColors: true });
 const nightMats = [], glows = [[cityMat, '#ffd6a0', 1.0], [bldMat, '#dfe8ff', 0.85]]; // materials that light up after dark (through their window maps)
 const glow = (mesh, c, k) => mesh && glows.push([mesh.material, c, k]);
@@ -256,11 +270,11 @@ function buildAirport(D) {
     }
   }
   for (const s of D.stands) if (s.length === 5) taxiLine.ribbon([s[0], s[1], s[3], s[4]], 0.5); // lead-in lines to the gates
-  taxi.mesh(COL.taxi, -20, groundTex, 60);
+  taxi.mesh(COL.taxi, -20, asphaltTex, 60);
   glow(layer(D.aprons, COL.apron, -19, false, concreteTex, 30).m, '#fff0d4', 0.12);
   const stop = new Flat(), rwy = new Flat();
   for (const r of D.runways) (r.s ? stop : rwy).ribbon(r.p, r.w);
-  stop.mesh(COL.stop, -18, groundTex, 60); rwy.mesh(COL.runway, -17, groundTex, 40);
+  stop.mesh(COL.stop, -18, groundTex, 60); rwy.mesh(COL.runway, -17, asphaltTex, 40);
   taxiLine.mesh(COL.yellow, -16);
 
   // runway markings and lights
@@ -406,6 +420,11 @@ function addBuilding(T, pts, h, wall, roof, city, y0 = 0, plain = false) {
 }
 
 /* ---------- detail: textures, lights, cars, trees, clouds ---------- */
+function speckle(x, n, amt) { // per-pixel grain, so surfaces read as material up close
+  const d = x.getImageData(0, 0, n, n), a = d.data;
+  for (let i = 0; i < a.length; i += 4) { const g = (rnd() - 0.5) * amt; a[i] += g; a[i + 1] += g; a[i + 2] += g; }
+  x.putImageData(d, 0, 0);
+}
 function canvasTex(size, draw, repeat = true) {
   const c = document.createElement('canvas'); c.width = c.height = size;
   draw(c.getContext('2d'), size);
@@ -421,6 +440,13 @@ const groundTex = canvasTex(256, (x, n) => {
     x.fillStyle = `rgba(${v},${v},${v},0.18)`;
     for (const dx of [0, -n, n]) for (const dy of [0, -n, n]) { x.beginPath(); x.arc(cx + dx, cy + dy, r, 0, 7); x.fill(); } // drawn wrapped, so tiles join
   }
+  speckle(x, n, 22);
+});
+// runways and taxiways: fine aggregate plus faint streaks along the direction of travel
+const asphaltTex = canvasTex(256, (x, n) => {
+  x.fillStyle = '#ededed'; x.fillRect(0, 0, n, n);
+  for (let i = 0; i < 90; i++) { const v = 200 + Math.floor(rnd() * 55); x.fillStyle = `rgba(${v},${v},${v},0.22)`; x.fillRect(rnd() * n, 0, 1 + rnd() * 5, n); }
+  speckle(x, n, 34);
 });
 // concrete aprons: 7.5 m panels with joints
 const concreteTex = canvasTex(256, (x, n) => {
@@ -428,6 +454,7 @@ const concreteTex = canvasTex(256, (x, n) => {
   for (let i = 0; i < 400; i++) { const v = 225 + Math.floor(rnd() * 30); x.fillStyle = `rgba(${v},${v},${v},0.35)`; x.fillRect(rnd() * n, rnd() * n, 6 + rnd() * 30, 6 + rnd() * 30); }
   x.strokeStyle = 'rgba(150,150,150,0.55)'; x.lineWidth = 1.5;
   for (let k = 0; k <= 4; k++) { x.beginPath(); x.moveTo(k * n / 4, 0); x.lineTo(k * n / 4, n); x.moveTo(0, k * n / 4); x.lineTo(n, k * n / 4); x.stroke(); }
+  speckle(x, n, 18);
 });
 // window grids for the walls (8 x 8 cells, one per window), and which windows are lit at night
 function windowTex(glass, lit, share, tall) { // tall = a glass curtain wall with thin mullions; otherwise punched windows
@@ -1179,6 +1206,7 @@ function frame(T) {
   for (const c of clouds) { c.material.opacity = cloudK; c.visible = cloudK > 0.01; c.material.color.set(nightK > 0.5 ? '#5d6478' : '#ffffff'); }
   const blur = clamp((camDist - 300) / 6000, 0, 1) * 1.5 + 0.3;
   tiltH.uniforms.h.value = blur / innerWidth; tiltV.uniforms.v.value = blur / innerHeight;
+  grain.uniforms.t.value = T / 1000;
   if (useComposer) composer.render(); else renderer.render(scene, camera);
   updateTags(camDist);
 
@@ -1191,7 +1219,7 @@ function frame(T) {
 
 /* ---------- start ---------- */
 async function loadMap() {
-  const r = await fetch('data/del.json?v=6');
+  const r = await fetch('data/del.json?v=7');
   if (!r.ok) throw new Error('map ' + r.status);
   const total = +r.headers.get('content-length') || 0, reader = r.body.getReader(), chunks = [];
   let got = 0;
