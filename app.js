@@ -236,6 +236,31 @@ const RUNWAYS = [
 ];
 
 // other airports: runway ends from the OpenStreetMap runway lines, in the same form as RUNWAYS (no displaced thresholds)
+let bridgeMesh = null, bridgeLines = [];
+const segDist = (x, z, [ax, az, bx, bz]) => { const dx = bx - ax, dz = bz - az, t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1); return Math.hypot(x - ax - t * dx, z - az - t * dz); };
+function layoutBridges() {
+  if (!bridgeMesh) return;
+  const docked = []; // each parked plane's fuselage as a line, with its radius
+  for (const p of planes.values()) if (p.fix.ground && p.fix.gs < 2) {
+    const h = p.model.L * p.scale / 2, fx = Math.sin(p.yaw) * h, fz = -Math.cos(p.yaw) * h;
+    docked.push([p.x - fx, p.z - fz, p.x + fx, p.z + fz, h * 0.11 + 0.6]);
+  }
+  const near = (x, z) => docked.some(d => segDist(x, z, d) < d[4]), far = q => Math.min(Infinity, ...docked.map(d => segDist(q[0], q[1], d)));
+  const M = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3(), sc = new THREE.Vector3();
+  let n = 0;
+  for (let line of bridgeLines) {
+    if (far(line[0]) < far(line[line.length - 1])) line = line.slice().reverse(); // start from the terminal end, away from the planes
+    for (let k = 1; k < line.length; k++) {
+      const [ax, az] = line[k - 1]; let [bx, bz] = line[k], L = Math.hypot(bx - ax, bz - az), hit = false;
+      if (L < 1) continue;
+      for (let s = 0, steps = Math.ceil(L); s <= steps; s++) { const x = ax + (bx - ax) * s / steps, z = az + (bz - az) * s / steps; if (near(x, z)) { hit = true; L *= s / steps; bx = x; bz = z; break; } }
+      if (L >= 1) { M.compose(v.set((ax + bx) / 2, 5, (az + bz) / 2), q.setFromAxisAngle(up, Math.atan2(bx - ax, bz - az)), sc.set(3.4, 3, L)); bridgeMesh.setMatrixAt(n++, M); }
+      if (hit) break;
+    }
+  }
+  bridgeMesh.count = n; bridgeMesh.instanceMatrix.needsUpdate = true;
+}
+
 function osmRunways(D) {
   const by = new Map();
   for (const r of D.runways) if (!r.s && /\//.test(r.ref)) { const g = by.get(r.ref) || { w: r.w, pts: [] }; g.pts.push(...pairs(r.p)); by.set(r.ref, g); }
@@ -385,17 +410,14 @@ function buildAirport(D) {
     const m = new THREE.Mesh(g, T.city ? [cityMat, cityRoofMat] : [bldMat, roofMat]); m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = false; scene.add(m);
   }
 
-  // jet bridges
-  const box = new THREE.BoxGeometry(1, 1, 1), parts = [], M = new THREE.Matrix4();
-  for (const f of D.bridges) {
-    const p = pairs(f);
-    for (let k = 1; k < p.length; k++) {
-      const [ax, az] = p[k - 1], [bx, bz] = p[k], L = Math.hypot(bx - ax, bz - az); if (L < 1) continue;
-      M.compose(new THREE.Vector3((ax + bx) / 2, 5, (az + bz) / 2), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(bx - ax, bz - az)), new THREE.Vector3(3.4, 3, L));
-      parts.push(paint(box.clone().applyMatrix4(M), '#d7dbdf'));
-    }
+  const M = new THREE.Matrix4();
+  // jet bridges: laid out again whenever planes move, so a bridge docks at a parked plane's side instead of running through it
+  bridgeLines = D.bridges.map(pairs).filter(p => p.length > 1);
+  const nSegs = bridgeLines.reduce((n, p) => n + p.length - 1, 0);
+  if (nSegs) {
+    bridgeMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: '#d7dbdf' }), nSegs);
+    bridgeMesh.castShadow = bridgeMesh.receiveShadow = true; scene.add(bridgeMesh); layoutBridges();
   }
-  if (parts.length) { const m = new THREE.Mesh(mergeGeometries(parts), bridgeMat); m.castShadow = m.receiveShadow = true; scene.add(m); }
 
   // trees in parks and woods
   const spots = [];
@@ -897,7 +919,7 @@ function ingest(j, recv) {
   const seenHex = new Set();
   for (const a of j.ac || []) {
     if (a.c && a.c[0] === 'C') continue;             // ground vehicles and obstacles
-    if (!a.f && !a.t) continue;
+    if (!a.t && !a.r) continue;                      // no type or registration: test beacons like "TWR", not aircraft
     const [x, z] = xz(a.lat, a.lon), dist = Math.hypot(x, z);
     let agl = aglOf(a);
     if (agl == null || dist > 60000 || agl > 7000) continue;
@@ -913,6 +935,7 @@ function ingest(j, recv) {
     p.fix = fix; p.seen = recv; p.a = a; seenHex.add(a.h);
   }
   for (const [h, p] of planes) if (recv - p.seen > 45000) removePlane(h, p);
+  layoutBridges();
   lastData = recv;
   $('count').textContent = planes.size;
   if (selected) showSheet(selected);
