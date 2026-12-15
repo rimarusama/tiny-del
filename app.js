@@ -736,6 +736,23 @@ const AIRLINES = {
   AZG: ['Silk Way West', '#1b4d8f', '#c9ccd1'], IFC: ['Indian Air Force', '#8c949c', '#8c949c', '#8c949c'], ETH: ['Ethiopian', '#078930', '#c9ccd1'],
   KAL: ['Korean Air', '#7fb3dd', '#c9ccd1'], ARG: ['Ariana', '#1b3d8f', '#c9ccd1'], AFG: ['Ariana', '#1b3d8f', '#c9ccd1'], TGW: ['Scoot', '#ffd200', '#ffd200'],
 };
+// paint schemes beyond the tail colour: body, belly, a cheatline along the windows, and the colour of the name on the side.
+// Colours and the name in plain type only, no logos.
+const LIVERY = {
+  IGO: { title: '#20258f' }, AIC: { belly: '#5c1230', stripe: '#c8a04a', title: '#a3173a' }, AXB: { title: '#f26b21' },
+  AKJ: { title: '#ff6b1a' }, SEJ: { belly: '#d71920', title: '#d71920' }, LLR: { stripe: '#c8102e', title: '#c8102e' },
+  SDG: { title: '#1b3d8f' }, FLG: { title: '#7e2f8e' }, BDA: { body: '#ffffff', belly: '#1d4aa8', title: '#1d4aa8' },
+  UAE: { title: '#b08d3c' }, ETD: { body: '#efe8dc', belly: '#d8cfc0', title: '#8a6d3b' }, QTR: { body: '#e9eaeb', title: '#5c0632' },
+  SIA: { stripe: '#f5b300', title: '#1f2a5c' }, THY: { title: '#c8102e' }, DLH: { title: '#0a1d3d' },
+  BAW: { belly: '#1b2a5a', title: '#1b2a5a' }, AFR: { title: '#0b2a63' }, KLM: { body: '#00a1de', belly: '#f6f7f9', stripe: '#0b2a63', title: '#ffffff' },
+  UAL: { belly: '#1b3b86', title: '#1b3b86' }, AAL: { body: '#d9dde1', title: '#1b3b86' }, ACA: { title: '#1d1d1f' },
+  VIR: { body: '#e6e7ea', title: '#e10a0a' }, FDB: { belly: '#1d4f91', title: '#1d4f91' }, ABY: { title: '#e2231a' },
+  GFA: { title: '#b4975a' }, OMA: { title: '#8b6b3e' }, SVA: { stripe: '#9a7b4f', title: '#1d4f91' }, KAC: { stripe: '#0b4ea2', title: '#0b4ea2' },
+  ALK: { stripe: '#1b3f8f', title: '#1b3f8f' }, BBC: { stripe: '#c8102e', title: '#0b6a3a' }, CPA: { stripe: '#006564', title: '#006564' },
+  THA: { title: '#4b0a63' }, MAS: { stripe: '#c8102e', title: '#003a70' }, JAL: { title: '#1d1d1f' }, ANA: { stripe: '#13448f', title: '#13448f' },
+  ETH: { stripe: '#f6c300', title: '#078930' }, KAL: { body: '#c7dfef', belly: '#e9eef2', title: '#13448f' }, TGW: { title: '#1d1d1f' },
+  FDX: { belly: '#c9ccd1', title: '#4d148c' }, UPS: { body: '#4a3328', belly: '#351c15', title: '#ffb500' }, IFC: { body: '#9aa1a8' },
+};
 const TYPES = {
   A19N: ['Airbus A319neo', 33.8], A319: ['Airbus A319', 33.8], A320: ['Airbus A320', 37.6], A20N: ['Airbus A320neo', 37.6], A321: ['Airbus A321', 44.5], A21N: ['Airbus A321neo', 44.5],
   B737: ['Boeing 737-700', 33.6], B738: ['Boeing 737-800', 39.5], B739: ['Boeing 737-900', 42.1], B38M: ['Boeing 737 MAX 8', 39.5], B39M: ['Boeing 737 MAX 9', 42.2],
@@ -796,12 +813,24 @@ function bodyPatch(prof, L, ts, as, grow, colour) {
 const span = (a, b, n) => Array.from({ length: n + 1 }, (_, i) => a + (b - a) * i / n);
 const lathe = (pts, sr, sl) => new THREE.LatheGeometry(pts.map(([a, b]) => new THREE.Vector2(a * sr, b * sl)), 16).rotateX(Math.PI / 2); // turned round the z axis
 
+const titleMats = new Map();
+function titleMat(ac, colour) {
+  if (!titleMats.has(ac)) {
+    const c = document.createElement('canvas'); c.width = 1024; c.height = 128;
+    const x = c.getContext('2d'); let fs = 96; x.font = `700 ${fs}px "Instrument Sans", system-ui, sans-serif`;
+    const name = AIRLINES[ac][0]; while (x.measureText(name).width > 1000 && fs > 30) x.font = `700 ${fs -= 6}px "Instrument Sans", system-ui, sans-serif`;
+    x.fillStyle = colour; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(name, 512, 68);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+    titleMats.set(ac, new THREE.MeshLambertMaterial({ map: t, transparent: true, alphaTest: 0.3, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+  }
+  return titleMats.get(ac);
+}
 function planeModel(type, ac) {
   const kind = QUAD.has(type) ? 'quad' : WIDE.has(type) ? 'wide' : PROP.has(type) ? 'prop' : 'narrow', variant = VARIANT[type] || '';
   const key = kind + variant + ac;
   if (models.has(key)) return models.get(key);
   const lv = AIRLINES[ac] || ['', '#8a93a0', '#c9ccd1'];
-  const white = '#f6f7f9', grey = '#c7cbd0', dark = '#2a2e35', glass = '#18202b', belly = lv[3] || '#dde1e6';
+  const lvy = LIVERY[ac] || {}, white = '#f6f7f9', grey = '#c7cbd0', dark = '#2a2e35', glass = '#18202b', body = lvy.body || white, belly = lvy.belly || lv[3] || '#dde1e6';
   const wide = kind === 'wide' || kind === 'quad', prop = kind === 'prop';
   const L = wide ? 64 : prop ? 27 : 37.6, r = wide ? 2.9 : prop ? 1.35 : 2, ry = r * (variant === 'tall' ? 1.25 : 1.04), s = (wide ? 61 : prop ? 27 : 35.8) / 2;
   const tn = wide ? 0.1 : prop ? 0.085 : 0.11, tt = wide ? 0.72 : 0.7;
@@ -813,8 +842,9 @@ function planeModel(type, ac) {
   ts.push((tn + tt) / 2); // the straight middle needs no more rings
   for (let i = 0; i <= 12; i++) ts.push(tt + (1 - tt) * i / 12);
   const around = span(-Math.PI / 2, Math.PI * 1.5, 24), bellyLine = Math.asin(-0.42); // seams sit at the belly line, so it is crisp
-  const ring = [...new Set([...around, bellyLine, Math.PI - bellyLine].map(a => +a.toFixed(6)))].sort((a, b) => a - b);
-  P.push(bodyPatch(prof, L, ts, ring, 0, (t, sa) => sa < -0.42 ? belly : white));
+  const seams = [bellyLine, Math.asin(0.02), Math.asin(0.14)].flatMap(a => [a, Math.PI - a]); // seams on every paint edge, so each is crisp
+  const ring = [...new Set([...around, ...seams].map(a => +a.toFixed(6)))].sort((a, b) => a - b);
+  P.push(bodyPatch(prof, L, ts, ring, 0, (t, sa) => sa < -0.42 ? belly : lvy.stripe && sa > 0.02 && sa < 0.14 && t > tn ? lvy.stripe : body));
   if (variant !== 'hump') for (const sd of [1, -1]) for (const [t0, t1, a0, a1] of [[0.56, 0.8, 1.05, 1.42], [0.66, 0.9, 0.22, 0.98]]) { // front pane, side window
     const as = span(a0, a1, 6).map(a => sd > 0 ? a : Math.PI - a);
     P.push(bodyPatch(prof, L, span(t0 * tn, t1 * tn, 4), sd > 0 ? as : as.reverse(), 0.03, () => glass));
@@ -893,8 +923,15 @@ function planeModel(type, ac) {
   }
   const lights = [[0, gy + nwr * 2.6, nz - 0.2], ...[1, -1].map(sd => [sd * r * 1.25, wy + r * 1.25 * dih - 0.05, wz + 0.25])]; // landing and taxi lights
 
+  // the airline's name on both sides, in plain type, leaning with the hull
+  let title = null;
+  if (AIRLINES[ac]) {
+    const a = Math.asin(0.55), w = L * (wide ? 0.28 : 0.32), h = w / 8, zc = -L / 2 + (variant === 'hump' ? 0.45 : 0.3) * L, T = [];
+    for (const sd of [1, -1]) T.push(new THREE.PlaneGeometry(w, h).rotateY(sd * Math.PI / 2).rotateZ(sd * a).translate(sd * (r + 0.05) * Math.cos(a), (ry + 0.05) * Math.sin(a), zc));
+    title = { geo: mergeGeometries(T), mat: titleMat(ac, lvy.title || lv[1]) };
+  }
   const geo = mergeGeometries(P);
-  const m = { geo, gear: mergeGeometries(G), cabin: mergeGeometries(W), lights, L, lift: -gy + 0.02,
+  const m = { title, geo, gear: mergeGeometries(G), cabin: mergeGeometries(W), lights, L, lift: -gy + 0.02,
     tip: [s, wy + s * dih, wz + sw + ct * 0.5], fin: [0, 0.55 * ry + hf, fz + hf * 0.75 + fc * 0.21] };
   models.set(key, m);
   return m;
@@ -932,6 +969,13 @@ function ingest(j, recv) {
     else if (fix.t <= p.fix.t) { p.seen = recv; seenHex.add(a.h); continue; } // an older position than we have (the feeds disagree): ignore it, or the plane jumps back
     if (!ground) p.lastAir = recv;
     fix.app = approach(fix, recv - p.lastAir < 120000);
+    if (p.fix && p.fix !== fix) { // note the moments we watch happen: pushback, take-off, touchdown
+      const o = p.fix;
+      if (o.ground && !fix.ground) p.tookOff = fix.t;
+      else if (!o.ground && fix.ground) p.landed = fix.t;
+      else if (o.ground && fix.ground && o.gs < 1 && fix.gs >= 1.5 && !p.pushed) p.pushed = fix.t;
+      if (fix.ground && fix.gs < 1 && !(o.ground && o.gs < 1)) p.parkedAt = fix.t;
+    }
     p.fix = fix; p.seen = recv; p.a = a; seenHex.add(a.h);
   }
   for (const [h, p] of planes) if (recv - p.seen > 45000) removePlane(h, p);
@@ -950,6 +994,7 @@ function makePlane(a, fix) {
   const gear = new THREE.Mesh(m.gear, planeMat); gear.castShadow = true;
   for (const l of m.lights) { const s = new THREE.Mesh(navGeo, navWhite); s.position.set(...l); gear.add(s); }
   mesh.add(gear, new THREE.Mesh(m.cabin, cabinMat));
+  if (m.title) mesh.add(new THREE.Mesh(m.title.geo, m.title.mat));
   for (const [mat, x] of [[navRed, -1], [navGreen, 1]]) { const l = new THREE.Mesh(navGeo, mat); l.position.set(m.tip[0] * x, m.tip[1], m.tip[2]); mesh.add(l); } // wingtip lights
   const strobe = new THREE.Mesh(navGeo, navWhite); strobe.position.set(...m.fin); strobe.scale.setScalar(1.3); mesh.add(strobe);
   const beacon = new THREE.Mesh(beaconGeo, beaconMat); beacon.position.set(0, 2.2 * (m.L / 37.6), 0);
@@ -959,7 +1004,7 @@ function makePlane(a, fix) {
   tag.addEventListener('click', e => { e.stopPropagation(); select(a.h); });
   tagsEl.appendChild(tag);
   const yaw = fix.ground && fix.gs < 1 && fix.hdg != null ? fix.hdg : fix.trk;
-  return { hex: a.h, body, mesh, beacon, gear, strobe, tag, airline: ac, model: m, scale: len / m.L, x: fix.x, z: fix.z, agl: fix.agl, yaw, turn: 0, pitch: 0, lastAir: 0, tagText: '' };
+  return { hex: a.h, body, mesh, beacon, gear, strobe, tag, airline: ac, model: m, scale: len / m.L, born: Date.now(), x: fix.x, z: fix.z, agl: fix.agl, yaw, turn: 0, pitch: 0, lastAir: 0, tagText: '' };
 }
 function removePlane(h, p) {
   scene.remove(p.body); p.tag.remove(); planes.delete(h);
@@ -1111,9 +1156,28 @@ function showSheet(hex) {
     ['Altitude', sh.ground ? 'On ground' : fmt(sh.alt) + ' ft'], ['Speed', fmt(sh.gs / KT) + ' kn'], [`From ${AP.iata}`, (Math.hypot(p.x, p.z) / 1000).toFixed(1) + ' km'],
     ['Heading', fmt(((p.yaw / D2R) % 360 + 360) % 360) + '°'], ['Climb', sh.ground ? '—' : (sh.vr > 0 ? '+' : '') + fmt(sh.vr / FT * 60) + ' ft/min'], ['Reg', a.r || '—'],
   ];
-  $('facts').innerHTML = facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('');
+  const hm = t => new Date(t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+  if (p.pushed) facts.push(['Pushed back', hm(p.pushed)]);
+  if (p.tookOff) facts.push(['Took off', hm(p.tookOff)]);
+  if (p.landed) facts.push(['Landed', hm(p.landed)]);
+  if (sh.ground && sh.gs < 1 && p.parkedAt > p.born + 5000) facts.push(['Parked since', hm(p.parkedAt)]); // only if we saw it arrive
+  if (!sh.ground && ph !== 'Departing' && sh.gs > 30) { // inbound: a rough arrival time at its current speed, plus the approach
+    const mins = Math.hypot(p.x, p.z) / sh.gs / 60 + (p.sim ? 0 : 3);
+    if (mins < 60 && /Arriving|Landing/.test(ph)) facts.push(['Lands about', hm(Date.now() + mins * 60000)]);
+  }
+  $('facts').innerHTML = facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('') + `<div class="route"><dt>Route</dt><dd id="route">${esc(typeof routes.get((p.a.f || '').trim()) === 'string' ? routes.get((p.a.f || '').trim()) : '…')}</dd></div>`;
+  routeFor(p);
+
   $('track').href = `https://globe.adsb.fi/?icao=${encodeURIComponent(a.h)}`;
   $('sheet').classList.add('open');
+}
+const routes = new Map(); // callsign -> text, looked up once
+async function routeFor(p) {
+  const cs = (p.a.f || '').trim(), set = t => { if (selected === p.hex && $('route')) $('route').textContent = t; };
+  if (!cs || SAMPLE) return set('—');
+  if (!routes.has(cs)) routes.set(cs, fetch(`/api/route?cs=${encodeURIComponent(cs)}&lat=${p.a.lat}&lon=${p.a.lon}`).then(r => r.json()).then(j =>
+    j.airports?.length >= 2 ? j.airports.map(a => `${a.city || a.name} (${a.iata})`).join(' → ') : 'Not known').catch(() => 'Not known'));
+  const t = await routes.get(cs); routes.set(cs, t); set(t);
 }
 function closeSheet() { selected = null; setFollow(false); $('sheet').classList.remove('open'); ring.visible = dropLine.visible = false; }
 function setFollow(on) {
