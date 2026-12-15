@@ -12,7 +12,7 @@ import { VerticalTiltShiftShader } from 'three/addons/shaders/VerticalTiltShiftS
 /* ---------- basics ---------- */
 const $ = id => document.getElementById(id);
 const Q = new URLSearchParams(location.search);
-const AIRPORTS = await (await fetch('/airports.json?v=8')).json();
+const AIRPORTS = await (await fetch('/airports.json?v=9')).json();
 const CODE = (Q.get('a') || location.pathname.split('/')[1] || 'del').toLowerCase(), AP = AIRPORTS[CODE] || AIRPORTS.del, APC = AIRPORTS[CODE] ? CODE : 'del';
 $('apSel').value = APC; $('apSel').onchange = e => { location.href = '/' + e.target.value; };
 $('apName').textContent = `${AP.name}, ${AP.city}`; $('listTitle').textContent = `Planes around ${AP.iata}`;
@@ -1278,7 +1278,7 @@ function frame(T) {
 
 /* ---------- start ---------- */
 async function loadMap() {
-  const r = await fetch(`/data/${APC}.json?v=8`);
+  const r = await fetch(`/data/${APC}.json?v=9`);
   if (!r.ok) throw new Error('map ' + r.status);
   const total = +r.headers.get('content-length') || 0, reader = r.body.getReader(), chunks = [];
   let got = 0;
