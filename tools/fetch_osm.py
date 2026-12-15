@@ -1,7 +1,10 @@
-"""Download OpenStreetMap features around Delhi IGI airport from Overpass into data/osm.json."""
-import json, sys, time, urllib.parse, urllib.request
+"""Download OpenStreetMap features around one airport (code from airports.json, default del) from Overpass into data/osm_<code>.json."""
+import json, math, sys, time, urllib.parse, urllib.request
 
-BBOX = "28.522,77.040,28.598,77.150"  # S,W,N,E around VIDP
+CODE = sys.argv[1] if len(sys.argv) > 1 else "del"
+AP = json.load(open("airports.json"))[CODE]
+DLAT, DLON = 0.038, 0.055 * math.cos(math.radians(28.5)) / math.cos(math.radians(AP["lat"]))  # the same ground size as Delhi's box
+BBOX = f"{AP['lat'] - DLAT:.4f},{AP['lon'] - DLON:.4f},{AP['lat'] + DLAT:.4f},{AP['lon'] + DLON:.4f}"  # S,W,N,E
 QUERY = f"""[out:json][timeout:180][bbox:{BBOX}];
 (
   way["aeroway"]; relation["aeroway"];
@@ -34,7 +37,7 @@ def main():
                 n = len(data.get("elements", []))
                 if n < 100:
                     raise ValueError(f"only {n} elements")
-                with open("data/osm.json", "w") as f:
+                with open(f"data/osm_{CODE}.json", "w") as f:
                     json.dump(data, f, separators=(",", ":"))
                 print(f"ok {url}: {n} elements, {len(raw)//1024} KB")
                 return

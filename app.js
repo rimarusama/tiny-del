@@ -12,12 +12,17 @@ import { VerticalTiltShiftShader } from 'three/addons/shaders/VerticalTiltShiftS
 /* ---------- basics ---------- */
 const $ = id => document.getElementById(id);
 const Q = new URLSearchParams(location.search);
-const API = Q.get('api') || 'api/flights';
+const AIRPORTS = await (await fetch('/airports.json?v=8')).json();
+const CODE = (Q.get('a') || location.pathname.split('/')[1] || 'del').toLowerCase(), AP = AIRPORTS[CODE] || AIRPORTS.del, APC = AIRPORTS[CODE] ? CODE : 'del';
+$('apSel').value = APC; $('apSel').onchange = e => { location.href = '/' + e.target.value; };
+$('apName').textContent = `${AP.name}, ${AP.city}`; $('listTitle').textContent = `Planes around ${AP.iata}`;
+document.title = `Udaan · ${AP.city} airport live in 3D`;
+const API = Q.get('api') || `/api/flights?a=${APC}`;
 const SAMPLE = Q.get('sample');            // test fixture in the api/flights format
 const FIXED_T = Q.get('t') ? new Date(Q.get('t')) : null; // preview another time of day
-const LAT = 28.5545, LON = 77.094;         // must match tools/build_map.py ORIGIN
+const LAT = AP.lat, LON = AP.lon;          // the map's origin, as in tools/build_map.py
 const KX = Math.cos(LAT * Math.PI / 180) * 111320, KY = 110574;
-const ELEV_FT = 777, FT = 0.3048, KT = 0.514444, D2R = Math.PI / 180;
+const ELEV_FT = AP.elev, FT = 0.3048, KT = 0.514444, D2R = Math.PI / 180;
 const xz = (lat, lon) => [(lon - LON) * KX, -(lat - LAT) * KY];
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -229,6 +234,35 @@ const RUNWAYS = [
   ['11R', '29L', 28.547171, 77.065491, 28.537729, 77.109528, 60, 2116, 2133],
 ];
 
+// other airports: runway ends from the OpenStreetMap runway lines, in the same form as RUNWAYS (no displaced thresholds)
+function osmRunways(D) {
+  const by = new Map();
+  for (const r of D.runways) if (!r.s && /\//.test(r.ref)) { const g = by.get(r.ref) || { w: r.w, pts: [] }; g.pts.push(...pairs(r.p)); by.set(r.ref, g); }
+  const out = [];
+  for (const [ref, { w, pts }] of by) {
+    let a = pts[0], b = pts[0], best = -1; // the two points furthest apart are the runway's ends
+    for (const p of pts) for (const q of pts) { const d = (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2; if (d > best) { best = d; a = p; b = q; } }
+    let [n1, n2] = ref.split('/').map(t => t.trim());
+    const hdg = (Math.atan2(b[0] - a[0], -(b[1] - a[1])) / D2R + 360) % 360; // landing from a towards b
+    if (Math.abs(angDiff(parseInt(n1) * 10 * D2R, hdg * D2R)) > Math.PI / 2) [n1, n2] = [n2, n1];
+    const ll = ([x, z]) => [LAT - z / KY, LON + x / KX];
+    out.push([n1, n2, ...ll(a), ...ll(b), w, 0, 0]);
+  }
+  return out;
+}
+// other airports: one camera view over the biggest terminal
+function terminalView(D) {
+  let best = 0;
+  for (const b of D.buildings) if (b[1] === 1) {
+    const p = pairs(b.slice(2)); let ar = 0, cx = 0, cz = 0;
+    for (let k = 0; k < p.length; k++) { const [x0, z0] = p[k], [x1, z1] = p[(k + 1) % p.length]; ar += x0 * z1 - x1 * z0; cx += x0; cz += z0; }
+    if (Math.abs(ar) > best) { best = Math.abs(ar); VIEWS.t3 = [[cx / p.length, cz / p.length], 1500, 0.95, 0.35]; }
+  }
+  document.querySelector('[data-view=t3]').textContent = 'Terminal';
+  document.querySelector('[data-view=t3]').hidden = !best;
+  document.querySelector('[data-view=t1]').hidden = true;
+}
+
 function numberTexture(txt) {
   const c = document.createElement('canvas'); c.width = 128; c.height = 256;
   const x = c.getContext('2d');
@@ -290,7 +324,7 @@ function buildAirport(D) {
     return bd < 40 ? best : [x, z];
   };
   const mark = new Flat(), edgeL = [], endL = [], centreL = [], approachL = [];
-  for (const [e1, e2, la1, lo1, la2, lo2, w, d1, d2] of RUNWAYS) {
+  for (const [e1, e2, la1, lo1, la2, lo2, w, d1, d2] of APC === 'del' ? RUNWAYS : osmRunways(D)) {
     const p1 = snap(xz(la1, lo1)), p2 = snap(xz(la2, lo2));
     const L = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]), ux = (p2[0] - p1[0]) / L, uz = (p2[1] - p1[1]) / L, vx = -uz, vz = ux;
     const at = (s, lat) => [p1[0] + ux * s + vx * lat, p1[1] + uz * s + vz * lat];
@@ -1015,7 +1049,7 @@ function showSheet(hex) {
   $('airline').textContent = [airlineName(p), typeName(a.t)].filter(Boolean).join(' · ');
   $('phase').style.setProperty('--c', col); $('phase').querySelector('span').textContent = ph;
   const facts = [
-    ['Altitude', sh.ground ? 'On ground' : fmt(sh.alt) + ' ft'], ['Speed', fmt(sh.gs / KT) + ' kn'], ['From DEL', (Math.hypot(p.x, p.z) / 1000).toFixed(1) + ' km'],
+    ['Altitude', sh.ground ? 'On ground' : fmt(sh.alt) + ' ft'], ['Speed', fmt(sh.gs / KT) + ' kn'], [`From ${AP.iata}`, (Math.hypot(p.x, p.z) / 1000).toFixed(1) + ' km'],
     ['Heading', fmt(((p.yaw / D2R) % 360 + 360) % 360) + '°'], ['Climb', sh.ground ? '—' : (sh.vr > 0 ? '+' : '') + fmt(sh.vr / FT * 60) + ' ft/min'], ['Reg', a.r || '—'],
   ];
   $('facts').innerHTML = facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('');
@@ -1048,7 +1082,7 @@ function renderList() {
       return `<button type="button" data-h="${esc(p.hex)}"><i style="--c:${col}"></i><b>${esc(callsign(p.a))}</b><em>${right}</em><span>${esc([airlineName(p), typeName(p.a.t)].filter(Boolean).join(' · '))}</span></button>`;
     }).join('');
   }
-  $('rows').innerHTML = html || `<p>${lastData ? 'No planes around Delhi right now.' : 'Waiting for live flights…'}</p>`;
+  $('rows').innerHTML = html || `<p>${lastData ? `No planes around ${AP.city} right now.` : 'Waiting for live flights…'}</p>`;
 }
 function toggleList(open) {
   $('list').classList.toggle('open', open); $('listBtn').setAttribute('aria-expanded', open); $('listBtn').classList.toggle('on', open);
@@ -1110,12 +1144,12 @@ async function poll() {
   let wait = 4000;
   if (!document.hidden) {
     try {
-      const url = SAMPLE || `${API}?b=${Math.floor(Date.now() / 2000)}`;
+      const url = SAMPLE || `${API}&b=${Math.floor(Date.now() / 2000)}`;
       const r = await fetch(url);
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const j = await r.json();
       ingest(j, Date.now()); failures = 0;
-      if (firstData) { firstData = false; if (!planes.size) toast('No planes around Delhi right now'); }
+      if (firstData) { firstData = false; if (!planes.size) toast(`No planes around ${AP.city} right now`); }
     } catch (e) {
       failures++; wait = Math.min(30000, 4000 * 2 ** failures);
       console.warn('flights', e);
@@ -1153,7 +1187,7 @@ setInterval(statusTick, 1000);
 const WMO = { 0: 'Clear', 1: 'Mostly clear', 2: 'Partly cloudy', 3: 'Overcast', 45: 'Fog', 48: 'Fog', 51: 'Drizzle', 53: 'Drizzle', 55: 'Drizzle', 61: 'Rain', 63: 'Rain', 65: 'Heavy rain', 80: 'Showers', 81: 'Showers', 82: 'Heavy showers', 95: 'Thunderstorm', 96: 'Thunderstorm', 99: 'Thunderstorm' };
 async function weatherPoll() {
   try {
-    const r = await fetch('https://api.open-meteo.com/v1/forecast?latitude=28.5665&longitude=77.1031&current=temperature_2m,visibility,pressure_msl,wind_speed_10m,wind_direction_10m,weather_code');
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&current=temperature_2m,visibility,pressure_msl,wind_speed_10m,wind_direction_10m,weather_code`);
     const c = (await r.json()).current;
     Object.assign(weather, { qnh: c.pressure_msl || 1013.25, vis: c.visibility ?? 10000, wind: c.wind_speed_10m || 0, windDir: c.wind_direction_10m || 0, ok: true });
     let cond = WMO[c.weather_code] || '';
@@ -1167,7 +1201,7 @@ async function weatherPoll() {
 }
 const IST = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' });
 function clockTick() {
-  $('wx').innerHTML = `${esc(IST.format(new Date(now())))} in Delhi${weather.ok ? `<small>${esc(weather.text)}</small><small>${esc(weather.sub)}</small>` : ''}`;
+  $('wx').innerHTML = `${esc(IST.format(new Date(now())))} in ${AP.city}${weather.ok ? `<small>${esc(weather.text)}</small><small>${esc(weather.sub)}</small>` : ''}`;
 }
 setInterval(() => { clockTick(); updateSky(); }, 30000);
 
@@ -1219,7 +1253,7 @@ function frame(T) {
 
 /* ---------- start ---------- */
 async function loadMap() {
-  const r = await fetch('data/del.json?v=7');
+  const r = await fetch(`/data/${APC}.json?v=8`);
   if (!r.ok) throw new Error('map ' + r.status);
   const total = +r.headers.get('content-length') || 0, reader = r.body.getReader(), chunks = [];
   let got = 0;
@@ -1234,10 +1268,11 @@ async function loadMap() {
 (async () => {
   try {
     const D = await loadMap();
-    $('loadText').textContent = 'Building runways, terminals and 19,000 buildings…';
+    $('loadText').textContent = `Building runways, terminals and ${D.buildings.length.toLocaleString('en-IN')} buildings…`;
     await new Promise(r => setTimeout(r, 30));
     buildAirport(D); addDetail(D);
     for (const [x, n, ref] of D.taxirefs || []) signs.push({ x, z: -n, ref, el: null });
+    if (APC !== 'del') terminalView(D);
   } catch (e) {
     console.error(e); $('loadText').textContent = 'The airport map could not load. Refresh to try again.'; return;
   }

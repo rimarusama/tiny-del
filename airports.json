@@ -1,0 +1,10 @@
+{
+  "del": { "name": "Indira Gandhi International", "city": "Delhi", "iata": "DEL", "lat": 28.5545, "lon": 77.094, "elev": 777 },
+  "bom": { "name": "Chhatrapati Shivaji Maharaj International", "city": "Mumbai", "iata": "BOM", "lat": 19.0887, "lon": 72.8679, "elev": 39 },
+  "ccu": { "name": "Netaji Subhas Chandra Bose International", "city": "Kolkata", "iata": "CCU", "lat": 22.6547, "lon": 88.4467, "elev": 16 },
+  "maa": { "name": "Chennai International", "city": "Chennai", "iata": "MAA", "lat": 12.99, "lon": 80.1693, "elev": 52 },
+  "blr": { "name": "Kempegowda International", "city": "Bengaluru", "iata": "BLR", "lat": 13.1979, "lon": 77.7063, "elev": 3000 },
+  "hyd": { "name": "Rajiv Gandhi International", "city": "Hyderabad", "iata": "HYD", "lat": 17.2313, "lon": 78.4299, "elev": 2024 },
+  "amd": { "name": "Sardar Vallabhbhai Patel International", "city": "Ahmedabad", "iata": "AMD", "lat": 23.0726, "lon": 72.6263, "elev": 189 },
+  "pnq": { "name": "Pune International", "city": "Pune", "iata": "PNQ", "lat": 18.5821, "lon": 73.9197, "elev": 1942 }
+}

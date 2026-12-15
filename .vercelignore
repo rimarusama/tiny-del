@@ -1,4 +1,4 @@
-data/osm.json
+data/osm*.json
 data/raw/
 tools/
 .github/

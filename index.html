@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Udaan · live Delhi airport in 3D</title>
-<meta name="description" content="Udaan: Delhi airport in 3D with real planes from live flight data. Watch flights land, taxi to their gates and park.">
+<title>Udaan · India's airports live in 3D</title>
+<meta name="description" content="Udaan: India's big airports in 3D with real planes from live flight data. Watch flights land, taxi to their gates and park.">
 <meta property="og:title" content="Udaan">
-<meta property="og:description" content="A tiny 3D Delhi airport. The planes are real and the flight data is live.">
+<meta property="og:description" content="Tiny 3D Indian airports. The planes are real and the flight data is live.">
 <meta name="theme-color" content="#1c1a2e">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -45,6 +45,9 @@ button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 #wx:empty{display:none}
 #ops{font-size:12.5px;color:var(--sub);margin-top:4px;white-space:pre-line}
 #ops:empty{display:none}
+.ap select{margin-top:6px;height:34px;border-radius:9px;border:1px solid var(--line);background:#fff;font:600 13px/1 inherit;padding:0 8px;color:var(--ink)}
+[hidden]{display:none!important}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 #tools{display:flex;gap:6px;margin-top:8px}
 #tools button{height:34px;padding:0 12px;border-radius:9px;border:1px solid var(--line);font-size:13px;font-weight:600}
 #tools button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
@@ -58,7 +61,8 @@ button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 
 <header id="hud" class="card">
   <h1><span>Udaan</span></h1>
-  <p>Indira Gandhi International, New Delhi</p>
+  <p id="apName">Indira Gandhi International, New Delhi</p>
+  <label class="ap"><span class="vh">Airport</span><select id="apSel"><option value="del">Delhi · DEL</option><option value="bom">Mumbai · BOM</option><option value="ccu">Kolkata · CCU</option><option value="maa">Chennai · MAA</option><option value="blr">Bengaluru · BLR</option><option value="hyd">Hyderabad · HYD</option><option value="amd">Ahmedabad · AMD</option><option value="pnq">Pune · PNQ</option></select></label>
   <div id="status"><i></i><span id="statusText">Loading the airport…</span></div>
   <div id="ops"></div>
   <div id="tools"><button id="labelsBtn" type="button" aria-pressed="true">Labels</button><button id="turnBtn" type="button" aria-pressed="false">Turn</button></div>
@@ -139,8 +143,8 @@ button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 #rows p{color:var(--sub);margin:12px 8px}
 @media (max-width:640px){#list{top:auto;height:62vh}}
 </style>
-<aside id="list" class="card" aria-label="Planes around Delhi">
-  <header><h2>Planes around DEL</h2><button class="x" id="listClose" type="button" aria-label="Close list">×</button></header>
+<aside id="list" class="card" aria-label="Planes around the airport">
+  <header><h2 id="listTitle">Planes around DEL</h2><button class="x" id="listClose" type="button" aria-label="Close list">×</button></header>
   <div id="rows"></div>
 </aside>
 
@@ -162,6 +166,6 @@ button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
 </script>
-<script type="module" src="app.js?v=7"></script>
+<script type="module" src="/app.js?v=8"></script>
 </body>
 </html>

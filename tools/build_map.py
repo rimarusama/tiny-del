@@ -1,10 +1,12 @@
-"""Turn data/osm.json (raw Overpass) into data/del.json: compact local-metre geometry for the page.
+"""Turn data/osm_<code>.json (raw Overpass) into data/<code>.json: compact local-metre geometry for the page.
 
 Coordinates are metres from ORIGIN, x = east, y = north, rounded to 0.1 m (airport) or 1 m (city).
 """
-import json, math, re, zlib
+import json, math, re, sys, zlib
 
-ORIGIN = (28.5545, 77.0940)
+CODE = sys.argv[1] if len(sys.argv) > 1 else "del"
+_AP = json.load(open("airports.json"))[CODE]
+ORIGIN = (_AP["lat"], _AP["lon"])
 KX = math.cos(math.radians(ORIGIN[0])) * 111320.0
 KY = 110574.0
 LIMIT = 5600  # keep features whose points fall within this many metres of the origin
@@ -141,7 +143,7 @@ ROAD_W = {"motorway": 22, "trunk": 18, "primary": 14, "secondary": 11, "tertiary
 
 
 def main():
-    els = json.load(open("data/osm.json"))["elements"]
+    els = json.load(open(f"data/osm_{CODE}.json"))["elements"]
     aerodrome = []
     for e in els:
         if e.get("tags", {}).get("aeroway") == "aerodrome":
@@ -251,7 +253,7 @@ def main():
                     break
 
     out["roads"]["_w"] = ROAD_W
-    json.dump(out, open("data/del.json", "w"), separators=(",", ":"))
+    json.dump(out, open(f"data/{CODE}.json", "w"), separators=(",", ":"))
     s = {k: (len(v) if isinstance(v, list) else {kk: len(vv) for kk, vv in v.items() if kk != "_w"}) for k, v in out.items() if k != "origin"}
     print(s)
 

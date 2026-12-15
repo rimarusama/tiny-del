@@ -1,5 +1,21 @@
 {
-  "redirects": [
-    { "source": "/", "has": [{ "type": "host", "value": "safar-delhi.vercel.app" }], "destination": "/metro/", "permanent": false }
-  ]
+ "redirects": [
+  {
+   "source": "/",
+   "has": [
+    {
+     "type": "host",
+     "value": "safar-delhi.vercel.app"
+    }
+   ],
+   "destination": "/metro/",
+   "permanent": false
+  }
+ ],
+ "rewrites": [
+  {
+   "source": "/:code(del|bom|ccu|maa|blr|hyd|amd|pnq)",
+   "destination": "/index.html"
+  }
+ ]
 }

@@ -30,3 +30,17 @@ assert.equal(roll[3], 1); assert.equal(roll[2], 0); assert.ok(Math.abs(roll[1]) 
 const end = landing(fix, tTouch + 200);
 assert.equal(end[3], 2); assert.ok(end[0] >= -2800 + 150 - 1e-6, 'stops before the far end');
 console.log('landing model ok');
+
+// other airports take their runways from OSM: on Delhi's map that must find the same four runways, ends the right way round
+{
+  const fn = src.slice(src.indexOf('function osmRunways'), src.indexOf('// other airports: one camera view'));
+  const D = JSON.parse(readFileSync(new URL('../data/del.json', import.meta.url), 'utf8'));
+  const pairs = f => { const o = []; for (let i = 0; i < f.length; i += 2) o.push([f[i], -f[i + 1]]); return o; };
+  const LAT = 28.5545, LON = 77.094, KX = Math.cos(LAT * Math.PI / 180) * 111320, KY = 110574, D2R = Math.PI / 180;
+  const rws = new Function('pairs', 'angDiff', 'LAT', 'LON', 'KX', 'KY', 'D2R', fn + '; return osmRunways;')(pairs, angDiff, LAT, LON, KX, KY, D2R)(D);
+  const names = rws.map(r => [r[0], r[1]].sort().join('/')).sort();
+  assert.deepEqual(names, ['09/27', '10/28', '11L/29R', '11R/29L'], 'runway ends: ' + names);
+  const r = rws.find(r => r[0] === '09' || r[1] === '09'), at09 = r[0] === '09' ? r.slice(2, 4) : r.slice(4, 6);
+  assert.ok(Math.abs(at09[0] - 28.5705) < 0.003 && Math.abs(at09[1] - 77.088) < 0.003, 'runway 09 begins at the west end: ' + at09);
+  console.log('osm runways ok');
+}

@@ -1,9 +1,10 @@
-// Live aircraft around Delhi IGI, merged from the free adsb.fi and adsb.lol feeds.
+// Live aircraft around one Indian airport (?a=code from airports.json), merged from the free adsb.fi and adsb.lol feeds.
 // Runs on Vercel's edge so the page can read it (those APIs send no CORS headers).
 export const config = { runtime: 'edge' };
 
-const LAT = 28.5545, LON = 77.094, NM = 40;
-const SOURCES = [
+import AIRPORTS from '../airports.json';
+const NM = 40;
+const sources = (LAT, LON) => [
   ['adsb.fi', `https://opendata.adsb.fi/api/v2/lat/${LAT}/lon/${LON}/dist/${NM}`, j => j.aircraft],
   ['adsb.lol', `https://api.adsb.lol/v2/point/${LAT}/${LON}/${NM}`, j => j.ac],
 ];
@@ -17,8 +18,9 @@ async function pull([name, url, pick]) {
   return { name, list: pick(await r.json()) || [] };
 }
 
-export default async function handler() {
-  const results = await Promise.allSettled(SOURCES.map(pull));
+export default async function handler(req) {
+  const ap = AIRPORTS[new URL(req.url).searchParams.get('a')] || AIRPORTS.del; // only known airports, never raw coordinates
+  const results = await Promise.allSettled(sources(ap.lat, ap.lon).map(pull));
   const byHex = new Map();
   const used = [];
   for (const r of results) {

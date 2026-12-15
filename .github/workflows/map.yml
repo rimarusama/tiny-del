@@ -2,7 +2,7 @@ name: Refresh airport map
 on:
   workflow_dispatch:
   push:
-    paths: ["tools/fetch_osm.py", "tools/build_map.py", ".github/workflows/map.yml"]
+    paths: ["tools/fetch_osm.py", "tools/build_map.py", "airports.json", ".github/workflows/map.yml"]
   schedule:
     - cron: "17 21 * * 0"  # Mondays 02:47 IST
 permissions:
@@ -13,12 +13,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: mkdir -p data && python3 tools/fetch_osm.py
-        continue-on-error: true
-      - run: if [ -f data/osm.json ]; then python3 tools/build_map.py; fi
+      - name: Fetch and build every airport (one failing keeps its old map)
+        run: |
+          mkdir -p data
+          for c in $(python3 -c "import json; print(' '.join(json.load(open('airports.json'))))"); do
+            python3 tools/fetch_osm.py $c && python3 tools/build_map.py $c || echo "skipped $c"
+            sleep 30
+          done
       - name: Commit
         run: |
           git config user.name "tiny-del bot"
           git config user.email "actions@users.noreply.github.com"
-          git add data/del.json
+          git add data/*.json
           git diff --cached --quiet || (git commit -m "Refresh airport map data" && git pull --rebase --autostash && git push)
